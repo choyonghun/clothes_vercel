@@ -49,7 +49,7 @@ src/                React 화면
 핏 화면 오른쪽 위 **💬 개발자한테 바라는 목록** 버튼으로 이동하는 의견 게시판입니다 (주소: `/#/wishlist`, 새로고침·뒤로가기 가능).
 
 - 댓글 + 답글(1단계). 답글에 단 답글은 같은 원댓글 아래로 모입니다.
-- 로그인한 사용자만 들어가서 보고 쓸 수 있습니다.
+- 로그인한 사용자만 들어가서 보고 쓸 수 있습니다. (로그인 전에 버튼을 누르면 로그인 팝업이 뜨고, 로그인하면 바로 이동합니다)
 - 모든 댓글은 **익명**으로 표시됩니다. 응답에 이름·아이디·user_id를 담지 않으며 관리자에게도 익명입니다.
   (본인 화면에서만 내 글에 "나" 표시가 붙음)
 - **수정**: 내가 쓴 댓글만 가능하고, 수정한 댓글에는 "(수정됨)"이 붙습니다.
@@ -69,6 +69,8 @@ npm run create-admin -- <새 비밀번호> --reset             # 이미 있으�
 - PowerShell: `$env:DATABASE_URL="postgres://..."; npm run create-admin -- <비밀번호>`
 - bash: `DATABASE_URL=postgres://... npm run create-admin -- <비밀번호>`
 - Supabase면 `DATABASE_CA_CERT`도 함께 지정합니다. 비밀번호를 명령어에 남기기 싫으면 `ADMIN_PASSWORD` 환경변수로 넘겨도 됩니다.
+- **`DATA_ENCRYPTION_KEY`도 Vercel에 등록한 값과 똑같이 지정해야 합니다.** (관리자 이름이 암호화되어 저장되므로, 키가 다르면 배포 서버에서 관리자로 로그인할 수 없음. 키를 빠뜨리면 스크립트가 오류를 내고 멈춥니다)
+  - PowerShell: `$env:DATABASE_URL="postgres://..."; $env:DATA_ENCRYPTION_KEY="<Vercel과 같은 값>"; npm run create-admin -- <비밀번호>`
 - 답글이 달린 댓글을 지우면 "삭제된 댓글입니다" 자리만 남고 답글은 유지됩니다.
 - 한 댓글은 최대 1000자입니다.
 
@@ -102,7 +104,22 @@ npm run create-admin -- <새 비밀번호> --reset             # 이미 있으�
 - `pants_size`: `thigh_width` 추가 (예전 `thigh_thickness`는 더 이상 쓰지 않음). `waist`는 허리 단면으로 해석
 - `wish_comment` 테이블 추가 (개발자한테 바라는 목록): `CREATE TABLE IF NOT EXISTS`로 자동 생성, 수정 시각 `updated_at`도 자동 추가
 
+- `users.username_enc`, `body_size`·`cloth_size`·`pants_size`의 `data_enc` 추가 (암호화 저장용, 아래 항목 참고)
+
 예전 열은 데이터 보존을 위해 지우지 않았습니다. 예전에 저장한 사용자는 새 항목이 기본값으로 채워지고, 화면에 다시 저장하라는 안내가 나옵니다.
+
+## 로그인 없이 사용 / 로그인 시 암호화 저장
+
+- 접속하면 로그인 없이 바로 측정·핏 비교 화면이 열립니다 (계산은 브라우저에서 하므로 서버·로그인이 필요 없음).
+- 치수를 **저장**하려면 로그인합니다. 화면 위쪽 바의 `로그인 / 회원가입` 버튼이나 `로그인하고 치수 저장하기` 버튼을 누르면 로그인 팝업이 뜨고,
+  저장 버튼으로 로그인한 경우 로그인 직후 지금 입력한 값이 바로 저장됩니다.
+- 로그아웃하면 화면이 초기화되어 이전 사용자의 치수가 남지 않습니다.
+- **저장되는 정보는 암호화됩니다** (`server/crypto.ts`)
+  - 신체·상의·바지 치수와 이름: AES-256-GCM으로 암호화해서 `data_enc` / `username_enc` 열에 저장 (평문 열은 비움)
+  - 비밀번호: 기존대로 BCrypt 해시 (복호화할 수 없음)
+  - 키는 환경변수 `DATA_ENCRYPTION_KEY` (아래 배포 4-1번). 암호화 이전에 평문으로 저장된 데이터는 다음에 읽을 때 자동으로 암호화됩니다.
+  - 로그인 아이디는 로그인할 때 검색해야 하므로 암호화하지 않습니다.
+  - 로컬 파일 DB(`.data/`)에서는 키가 없으면 개발용 키를 쓰지만, `DATABASE_URL`로 실제 Postgres에 연결할 때는 키가 반드시 있어야 합니다.
 
 ## 로컬 실행
 
@@ -111,12 +128,12 @@ npm install
 npm run dev
 ```
 
-- http://localhost:3000 접속 → 회원가입 후 로그인
+- http://localhost:3000 접속 → 바로 사용 (저장하려면 회원가입 후 로그인)
 - API 개발 서버(3001)와 React 개발 서버(3000)가 함께 뜹니다.
 - DB 설치는 필요 없습니다. 데이터는 `.data/` 폴더에 저장되어 재시작해도 남습니다. (초기화하려면 `.data/` 삭제)
 - 로컬에서 실제 Postgres를 쓰려면 `DATABASE_URL`을 지정해서 실행합니다.
-  - PowerShell: `$env:DATABASE_URL="postgres://..."; npm run dev`
-  - bash: `DATABASE_URL=postgres://... npm run dev`
+  - PowerShell: `$env:DATABASE_URL="postgres://..."; $env:DATA_ENCRYPTION_KEY="..."; npm run dev`
+  - bash: `DATABASE_URL=postgres://... DATA_ENCRYPTION_KEY=... npm run dev`
 
 ## 테스트
 
@@ -138,6 +155,9 @@ npm run typecheck     # React + 서버 코드 타입 검사
    ```bash
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
+   4-1. **환경변수 `DATA_ENCRYPTION_KEY` 등록**: 치수·이름 암호화 키입니다. 같은 명령으로 **SESSION_SECRET과 다른 값**을 새로 만들어 넣으세요.
+   - 이 값이 없으면 배포 환경에서 로그인·저장이 오류(500)가 납니다.
+   - **한 번 정한 뒤에는 바꾸거나 잃어버리면 안 됩니다.** 바꾸면 이미 저장된 치수·이름을 복호화할 수 없습니다. 안전한 곳에 따로 보관하세요.
 5. **Deploy**. 테이블은 첫 요청 때 자동으로 만들어집니다. (`server/db.ts`의 `SCHEMA`)
 
 ### Supabase를 DB로 쓰는 경우
@@ -148,14 +168,14 @@ npm run typecheck     # React + 서버 코드 타입 검사
    (서버리스 함수는 동시에 여러 개가 떠서 연결 수가 많아지므로, 직접 연결(5432) 대신 pooler를 씁니다)
 3. Supabase → Project Settings → Database → **SSL Configuration → Download certificate**로 받은 파일 내용을 통째로
    Vercel 환경변수 `DATABASE_CA_CERT`로 등록 (Supabase 인증서는 자체 CA로 서명되어 있어 이 값으로 검증합니다)
-4. `SESSION_SECRET` 등록 후 Deploy
+4. `SESSION_SECRET`, `DATA_ENCRYPTION_KEY` 등록 후 Deploy
 
 > Vercel 마켓플레이스의 Supabase 연동을 쓰면 `POSTGRES_URL`이 자동 등록되므로 2번은 생략해도 됩니다. 3번은 필요합니다.
 
 환경변수를 나중에 추가·변경했다면 Redeploy 해야 반영됩니다.
 
 > GitHub 없이 올리려면: `npx vercel` (미리보기 배포) → `npx vercel --prod` (운영 배포).
-> 이 경우에도 3, 4번 환경변수는 Vercel 대시보드에서 등록해야 합니다.
+> 이 경우에도 3, 4, 4-1번 환경변수는 Vercel 대시보드에서 등록해야 합니다.
 
 ## 기존 Java 버전과 달라진 점
 

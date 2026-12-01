@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS wish_comment (
 );
 CREATE INDEX IF NOT EXISTS wish_comment_parent_idx ON wish_comment (parent_id);
 ALTER TABLE wish_comment ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+-- 개인 정보 암호화(server/crypto.ts)로 추가된 열. 치수·이름은 이 열에 암호문으로만 저장하고 평문 열은 NULL로 비움.
+-- 암호화 이전에 평문으로 저장된 행은 다음에 읽을 때 자동으로 암호문으로 옮겨짐 (server/repository.ts)
+ALTER TABLE users      ADD COLUMN IF NOT EXISTS username_enc TEXT;
+ALTER TABLE body_size  ADD COLUMN IF NOT EXISTS data_enc TEXT;
+ALTER TABLE cloth_size ADD COLUMN IF NOT EXISTS data_enc TEXT;
+ALTER TABLE pants_size ADD COLUMN IF NOT EXISTS data_enc TEXT;
 `;
 
 let instance: Promise<Db> | null = null;

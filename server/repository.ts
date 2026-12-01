@@ -1,20 +1,35 @@
 import { getDb } from "./db";
+import { decrypt, decryptJson, encrypt, encryptJson } from "./crypto";
 import type { BodySize, ClothSize, PantsSize, User } from "./models";
 
-// 기존 Java BodyStatsRepository / LoginRepository와 같은 쿼리 (H2 MERGE 대신 Postgres의 ON CONFLICT 사용).
+// 기존 Java BodyStatsRepository / LoginRepository와 같은 역할 (H2 MERGE 대신 Postgres의 ON CONFLICT 사용).
+// 개인 정보(치수, 이름)는 server/crypto.ts로 암호화해서 data_enc / username_enc 열에만 저장하고,
+// 예전 평문 열은 NULL로 비움. 암호화 이전에 평문으로 저장된 행은 읽을 때 자동으로 암호화해서 다시 저장함.
 // BIGINT는 드라이버에 따라 문자열/BigInt로 오므로 프론트가 기대하는 숫자로 변환
 const id = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+// 암호문을 다른 행에 옮겨 붙여도 복호화되지 않도록 "테이블:주인"을 AAD로 묶음
+const userAad = (loginId: string) => `users:${loginId}`;
+const sizeAad = (table: SizeTable, userId: number) => `${table}:${userId}`;
 
 // ── 사용자 ─────────────────────────────────────────────
 export async function findUserByLoginId(loginId: string): Promise<User | null> {
   const db = await getDb();
   const [r] = await db.query("SELECT * FROM users WHERE login_id = $1", [loginId]);
-  return r ? { userId: id(r.user_id)!, loginId: r.login_id, password: r.password, username: r.username } : null;
+  if (!r) return null;
+  const userId = id(r.user_id)!;
+  const username: string | null = r.username_enc ? decrypt(r.username_enc, userAad(r.login_id)) : r.username;
+  // 암호화 이전에 가입한 사용자: 이름을 암호화해서 옮겨 둠
+  if (!r.username_enc && r.username !== null) {
+    await db.query("UPDATE users SET username_enc = $1, username = NULL WHERE user_id = $2", [encrypt(r.username, userAad(r.login_id)), userId]);
+  }
+  return { userId, loginId: r.login_id, password: r.password, username };
 }
 
 export async function saveUser(user: User) {
   const db = await getDb();
-  await db.query("INSERT INTO users (login_id, password, username) VALUES ($1, $2, $3)", [user.loginId, user.password, user.username]);
+  const usernameEnc = user.username === null ? null : encrypt(user.username, userAad(user.loginId));
+  await db.query("INSERT INTO users (login_id, password, username_enc) VALUES ($1, $2, $3)", [user.loginId, user.password, usernameEnc]);
 }
 
 // ── 개발자한테 바라는 목록(댓글) ─────────────────────────
@@ -58,56 +73,46 @@ export async function deleteComment(commentId: number) {
 }
 
 // ── 신체 / 옷 / 바지 치수 ───────────────────────────────
-export async function saveBodySize(s: BodySize) {
+type SizeTable = "body_size" | "cloth_size" | "pants_size";
+
+// 테이블별 예전 평문 열 (DB 열 이름 → 필드 이름). 암호화 저장 시 이 열들은 NULL로 비움
+const PLAIN_COLUMNS: Record<SizeTable, Record<string, string>> = {
+  body_size: {
+    height: "height", shoulder_width: "shoulderWidth", arm_length: "armLength", leg_length: "legLength",
+    chest_circ: "chestCirc", waist_circ: "waistCirc", hip_circ: "hipCirc", thigh_circ: "thighCirc",
+  },
+  cloth_size: { shoulder: "shoulder", chest_width: "chestWidth", total_length: "totalLength", sleeve_length: "sleeveLength", color: "color" },
+  pants_size: { pants_length: "pantsLength", waist: "waist", thigh_width: "thighWidth", rise: "rise", color: "color" },
+};
+
+async function saveSize(table: SizeTable, userId: number, data: Record<string, unknown>) {
   const db = await getDb();
+  const clearPlain = Object.keys(PLAIN_COLUMNS[table]).map((c) => `${c} = NULL`).join(", ");
   await db.query(
-    `INSERT INTO body_size (user_id, height, shoulder_width, arm_length, leg_length, chest_circ, waist_circ, hip_circ, thigh_circ)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT (user_id) DO UPDATE SET height = EXCLUDED.height, shoulder_width = EXCLUDED.shoulder_width,
-       arm_length = EXCLUDED.arm_length, leg_length = EXCLUDED.leg_length, chest_circ = EXCLUDED.chest_circ,
-       waist_circ = EXCLUDED.waist_circ, hip_circ = EXCLUDED.hip_circ, thigh_circ = EXCLUDED.thigh_circ`,
-    [s.userId, s.height, s.shoulderWidth, s.armLength, s.legLength, s.chestCirc, s.waistCirc, s.hipCirc, s.thighCirc]);
+    `INSERT INTO ${table} (user_id, data_enc) VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET data_enc = EXCLUDED.data_enc, ${clearPlain}`,
+    [userId, encryptJson(data, sizeAad(table, userId))]);
 }
 
-export async function saveClothSize(s: ClothSize) {
+async function findSize<T>(table: SizeTable, userId: number): Promise<T | null> {
   const db = await getDb();
-  await db.query(
-    `INSERT INTO cloth_size (user_id, shoulder, chest_width, total_length, sleeve_length, color) VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (user_id) DO UPDATE SET shoulder = EXCLUDED.shoulder, chest_width = EXCLUDED.chest_width,
-       total_length = EXCLUDED.total_length, sleeve_length = EXCLUDED.sleeve_length, color = EXCLUDED.color`,
-    [s.userId, s.shoulder, s.chestWidth, s.totalLength, s.sleeveLength, s.color]);
+  const [r] = await db.query(`SELECT * FROM ${table} WHERE user_id = $1`, [userId]);
+  if (!r) return null;
+  if (r.data_enc) return { userId, ...decryptJson<object>(r.data_enc, sizeAad(table, userId)) } as T;
+
+  // 암호화 이전에 평문으로 저장된 행: 값을 읽은 뒤 암호화해서 다시 저장 (평문 열은 비워짐)
+  const data = Object.fromEntries(Object.entries(PLAIN_COLUMNS[table]).map(([col, field]) => [field, r[col] ?? null]));
+  await saveSize(table, userId, data);
+  return { userId, ...data } as T;
 }
 
-export async function savePantsSize(s: PantsSize) {
-  const db = await getDb();
-  await db.query(
-    `INSERT INTO pants_size (user_id, pants_length, waist, thigh_width, rise, color) VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (user_id) DO UPDATE SET pants_length = EXCLUDED.pants_length, waist = EXCLUDED.waist,
-       thigh_width = EXCLUDED.thigh_width, rise = EXCLUDED.rise, color = EXCLUDED.color`,
-    [s.userId, s.pantsLength, s.waist, s.thighWidth, s.rise, s.color]);
-}
+// userId는 행의 키이므로 암호문 안에는 넣지 않음
+const withoutUserId = <T extends { userId: number | null }>({ userId, ...rest }: T) => rest;
 
-export async function findBodyById(userId: number): Promise<BodySize | null> {
-  const db = await getDb();
-  const [r] = await db.query("SELECT * FROM body_size WHERE user_id = $1", [userId]);
-  return r ? {
-    userId: id(r.user_id), height: r.height, shoulderWidth: r.shoulder_width, armLength: r.arm_length, legLength: r.leg_length,
-    chestCirc: r.chest_circ, waistCirc: r.waist_circ, hipCirc: r.hip_circ, thighCirc: r.thigh_circ,
-  } : null;
-}
+export const saveBodySize = (s: BodySize) => saveSize("body_size", s.userId!, withoutUserId(s));
+export const saveClothSize = (s: ClothSize) => saveSize("cloth_size", s.userId!, withoutUserId(s));
+export const savePantsSize = (s: PantsSize) => saveSize("pants_size", s.userId!, withoutUserId(s));
 
-export async function findClothById(userId: number): Promise<ClothSize | null> {
-  const db = await getDb();
-  const [r] = await db.query("SELECT * FROM cloth_size WHERE user_id = $1", [userId]);
-  return r ? {
-    userId: id(r.user_id), shoulder: r.shoulder, chestWidth: r.chest_width, totalLength: r.total_length, sleeveLength: r.sleeve_length, color: r.color,
-  } : null;
-}
-
-export async function findPantsById(userId: number): Promise<PantsSize | null> {
-  const db = await getDb();
-  const [r] = await db.query("SELECT * FROM pants_size WHERE user_id = $1", [userId]);
-  return r ? {
-    userId: id(r.user_id), pantsLength: r.pants_length, waist: r.waist, thighWidth: r.thigh_width, rise: r.rise, color: r.color,
-  } : null;
-}
+export const findBodyById = (userId: number) => findSize<BodySize>("body_size", userId);
+export const findClothById = (userId: number) => findSize<ClothSize>("cloth_size", userId);
+export const findPantsById = (userId: number) => findSize<PantsSize>("pants_size", userId);

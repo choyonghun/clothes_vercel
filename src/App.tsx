@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
-import LoginPage from "./LoginPage";
 import FittingPage from "./FittingPage";
 import WishlistPage from "./WishlistPage";
 
@@ -33,6 +32,8 @@ export default function App() {
   const [showWarning, setShowWarning] = useState(false);
   const [remaining, setRemaining]     = useState(300);
   const [page, goTo]                  = usePage();
+  // 로그아웃할 때마다 바뀌는 값 → 측정 화면을 새로 그려서 이전 사용자의 치수가 화면에 남지 않게 함
+  const [guestKey, setGuestKey]       = useState(0);
 
   const warningTimer = useRef<ReturnType<typeof setTimeout>  | null>(null);
   const logoutTimer  = useRef<ReturnType<typeof setTimeout>  | null>(null);
@@ -48,8 +49,14 @@ export default function App() {
       setUserId(null);
       setUsername("");
       setShowWarning(false);
+      setGuestKey((k) => k + 1);
     });
   }, []);
+
+  // 위시리스트는 로그인한 사용자만 쓸 수 있음 → 로그인 안 된 상태(로그아웃 직후, 주소로 직접 접속)면 핏 화면으로
+  useEffect(() => {
+    if (!checking && !isLoggedIn && page === "wishlist") goTo("fitting");
+  }, [checking, isLoggedIn, page, goTo]);
 
   // ── 유휴 타이머 리셋 (활동 감지 시 호출) ──────────────────────
   const resetIdleTimer = useCallback(() => {
@@ -138,12 +145,18 @@ export default function App() {
 
   return (
     <>
-      {!isLoggedIn ? (
-        <LoginPage onLoginSuccess={handleLoginSuccess} />
+      {/* 로그인 없이도 핏 화면은 바로 사용 가능. 로그인은 화면 위쪽 바 / 저장 버튼 / 위시리스트 버튼에서 팝업으로 */}
+      {isLoggedIn && page === "wishlist" ? (
+        <WishlistPage username={username} onBack={() => goTo("fitting")} onLogout={handleLogout} />
       ) : (
-        page === "wishlist"
-          ? <WishlistPage username={username} onBack={() => goTo("fitting")} onLogout={handleLogout} />
-          : <FittingPage userId={userId!} username={username} onLogout={handleLogout} onOpenWishlist={() => goTo("wishlist")} />
+        <FittingPage
+          key={guestKey}
+          userId={isLoggedIn ? userId : null}
+          username={username}
+          onLogin={handleLoginSuccess}
+          onLogout={handleLogout}
+          onOpenWishlist={() => goTo("wishlist")}
+        />
       )}
 
       {/* ── 자동 로그아웃 경고 모달 ── */}

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
+import LoginPage from "./LoginPage";
 import { analyzeOutfit, bySeverity } from "./fit/analyze";
 import {
   BODY_PRESETS, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
@@ -39,9 +40,24 @@ function mergeSaved<T extends object>(saved: any, defaults: T): { value: T; miss
   return { value, missing };
 }
 
-export default function FittingPage({ userId, username, onLogout, onOpenWishlist }: {
-  userId: number; username: string; onLogout: () => void; onOpenWishlist: () => void;
-}) {
+interface FittingPageProps {
+  /** 로그인하지 않았으면 null — 측정·핏 비교는 그대로 쓸 수 있고 서버 저장·위시리스트만 로그인이 필요 */
+  userId: number | null;
+  username: string | null;
+  onLogin: (userId: number, username: string) => void;
+  onLogout: () => void;
+  onOpenWishlist: () => void;
+}
+
+// 로그인 팝업을 연 이유 (로그인 직후 이어서 할 일이 다름)
+type LoginReason = "header" | "save" | "wishlist";
+const LOGIN_NOTICE: Record<LoginReason, string | undefined> = {
+  header: undefined,
+  save: "치수를 저장하려면 로그인해 주세요. 로그인하면 지금 입력한 값이 바로 저장됩니다.",
+  wishlist: "의견을 남기려면 로그인해 주세요.",
+};
+
+export default function FittingPage({ userId, username, onLogin, onLogout, onOpenWishlist }: FittingPageProps) {
   const [body, setBody] = useState<Form<Body>>(DEFAULT_BODY);
   const [top, setTop] = useState<Form<Top>>(DEFAULT_TOP);
   const [pants, setPants] = useState<Form<Pants>>(DEFAULT_PANTS);
@@ -59,8 +75,14 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
   const [legacyNotice, setLegacyNotice] = useState(false);
   const [focus, setFocus] = useState<PartId | null>(null);
   const [showOk, setShowOk] = useState(false);
+  // 로그인 팝업: null이면 닫힘
+  const [loginOpen, setLoginOpen] = useState<LoginReason | null>(null);
+  // 로그인 직후 바로 저장하는 경우엔 서버의 예전 값을 불러와 입력값을 덮어쓰지 않도록 건너뜀
+  const skipLoad = useRef(false);
 
   useEffect(() => {
+    if (userId === null) return;
+    if (skipLoad.current) { skipLoad.current = false; return; }
     (async () => {
       try {
         const { data } = await axios.get(`/api/bodycheck/allstats/${userId}`);
@@ -103,21 +125,43 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
       after?.();
     };
 
-  const sendToServer = async () => {
+  const sendToServer = () => {
     const missing = BODY_FIELDS.filter((f) => body[f.key as keyof Body] === "");
     if (missing.length) {
       setBodyExpanded(true);
       alert(`신체 치수는 필수 입력 항목입니다. 빠진 값: ${missing.map((f) => f.label).join(", ")}`);
       return;
     }
+    // 로그인하지 않았으면 로그인 팝업을 띄우고, 로그인되면 handleLoggedIn에서 이어서 저장
+    if (userId === null) { setLoginOpen("save"); return; }
+    save(userId);
+  };
+
+  // 위시리스트는 로그인한 사용자만 → 로그인 안 했으면 로그인 팝업 후 이동
+  const openWishlist = () => {
+    if (userId === null) { setLoginOpen("wishlist"); return; }
+    onOpenWishlist();
+  };
+
+  const handleLoggedIn = (id: number, name: string) => {
+    const reason = loginOpen;
+    setLoginOpen(null);
+    if (reason === "save") skipLoad.current = true;
+    onLogin(id, name);
+    if (reason === "save") save(id);
+    if (reason === "wishlist") onOpenWishlist();
+  };
+  const closeLogin = useCallback(() => setLoginOpen(null), []);
+
+  const save = async (uid: number) => {
     try {
-      await axios.post("/api/bodycheck/body", { ...body, userId });
-      await axios.post("/api/bodycheck/cloth", { ...top, userId, color: colors.top });
-      await axios.post("/api/bodycheck/pants", { ...pants, userId, color: colors.pants });
+      await axios.post("/api/bodycheck/body", { ...body, userId: uid });
+      await axios.post("/api/bodycheck/cloth", { ...top, userId: uid, color: colors.top });
+      await axios.post("/api/bodycheck/pants", { ...pants, userId: uid, color: colors.pants });
       setSavedBody(withDefaults(body, DEFAULT_BODY));
       setActivePreset(MY_PRESET);
       setLegacyNotice(false);
-      alert("데이터 전송 및 저장 성공!");
+      alert("치수가 암호화되어 저장되었습니다!");
     } catch (error: any) {
       const status = error?.response?.status;
       const data = error?.response?.data;
@@ -163,7 +207,35 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
   );
 
   return (
-    <div style={{ display: "flex", padding: 20, gap: 24, backgroundColor: "#f8f9fa", minHeight: "100vh", boxSizing: "border-box" }}>
+    <div style={{ padding: 20, backgroundColor: "#f8f9fa", minHeight: "100vh", boxSizing: "border-box" }}>
+
+      {/* ── 상단 안내 바: 무료 사용 + 로그인 시 암호화 저장 안내 ── */}
+      <div style={{ ...panel, padding: "12px 20px", marginBottom: 20, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+        <div style={{ flex: 1, minWidth: 260, fontSize: 13.5, color: "#3c4043", lineHeight: 1.6 }}>
+          {userId === null ? (
+            <>
+              로그인 없이 <b>무료로</b> 바로 사용할 수 있어요.{" "}
+              <span style={{ color: "#188038", fontWeight: 600 }}>🔒 로그인하면 입력한 치수가 저장되며, 저장되는 정보는 암호화됩니다.</span>
+            </>
+          ) : (
+            <>
+              <span style={{ fontWeight: "bold", color: "#1a73e8" }}>{username || "회원"}</span>님 환영합니다!{" "}
+              <span style={{ color: "#188038", fontWeight: 600 }}>🔒 저장한 치수는 암호화되어 보관됩니다.</span>
+            </>
+          )}
+        </div>
+        {userId === null ? (
+          <button onClick={() => setLoginOpen("header")} style={{ padding: "8px 16px", fontSize: 13, fontWeight: "bold", backgroundColor: "#1a73e8", color: "white", border: "none", borderRadius: 8, cursor: "pointer" }}>
+            로그인 / 회원가입
+          </button>
+        ) : (
+          <button onClick={onLogout} style={{ padding: "7px 14px", fontSize: 12, fontWeight: "bold", backgroundColor: "#fff", color: "#5f6368", border: "1px solid #dadce0", borderRadius: 6, cursor: "pointer" }}>
+            로그아웃
+          </button>
+        )}
+      </div>
+
+      <div style={{ display: "flex", gap: 24 }}>
 
       {/* ── 입력 패널 ── */}
       <div style={{ ...panel, width: 320, flex: "none" }}>
@@ -227,9 +299,11 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
         )}
 
         <button onClick={sendToServer} style={{ marginTop: 24, width: "100%", padding: 14, backgroundColor: "#1a73e8", color: "white", border: "none", borderRadius: 8, cursor: "pointer", fontWeight: "bold" }}>
-          측정 데이터 서버 저장
+          {userId === null ? "로그인하고 치수 저장하기" : "측정 데이터 서버 저장"}
         </button>
-        <p style={{ fontSize: 11, color: "#9aa0a6", margin: "8px 0 0", lineHeight: 1.5 }}>신체·상의·바지 치수가 저장됩니다. (치마·원피스는 저장되지 않음)</p>
+        <p style={{ fontSize: 11, color: "#9aa0a6", margin: "8px 0 0", lineHeight: 1.5 }}>
+          {userId === null && "저장은 로그인이 필요합니다. "}신체·상의·바지 치수가 암호화되어 저장됩니다. (치마·원피스는 저장되지 않음)
+        </p>
       </div>
 
       {/* ── 핏 다이어그램 ── */}
@@ -239,21 +313,12 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
 
       {/* ── 핏 가이드 ── */}
       <div style={{ ...panel, width: 280, flex: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-        <button onClick={onOpenWishlist} style={{
+        <button onClick={openWishlist} style={{
           width: "100%", padding: "9px 0", fontSize: 13, fontWeight: 700, backgroundColor: "#e8f0fe", color: "#1967d2",
           border: "1px solid #d2e3fc", borderRadius: 8, cursor: "pointer",
         }}>
           💬 개발자한테 바라는 목록
         </button>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 10, borderBottom: "1px solid #f0f0f0" }}>
-          <div>
-            <span style={{ fontWeight: "bold", color: "#1a73e8", fontSize: 16 }}>{username}</span>
-            <span style={{ color: "#5f6368", fontSize: 13 }}>님 환영합니다!</span>
-          </div>
-          <button onClick={onLogout} style={{ padding: "5px 10px", fontSize: 12, fontWeight: "bold", backgroundColor: "#fff", color: "#5f6368", border: "1px solid #dadce0", borderRadius: 6, cursor: "pointer" }}>
-            로그아웃
-          </button>
-        </div>
 
         <div>
           <h3 style={{ margin: "0 0 4px", fontSize: 15, color: "#202124" }}>핏 가이드</h3>
@@ -291,6 +356,9 @@ export default function FittingPage({ userId, username, onLogout, onOpenWishlist
           </>
         )}
       </div>
+      </div>
+
+      {loginOpen && <LoginPage onLoginSuccess={handleLoggedIn} onClose={closeLogin} notice={LOGIN_NOTICE[loginOpen]} />}
     </div>
   );
 }
