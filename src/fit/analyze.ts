@@ -25,7 +25,8 @@ export const bySeverity = (a: FitItem, b: FitItem) => SEVERITY[a.level] - SEVERI
 type Add = (id: PartId, category: string, level: Level, message: string, diff?: number, diffLabel?: string) => void;
 
 function shoulderFit(add: Add, id: PartId, g: BodyGeometry, shoulder: number) {
-  const d = shoulder - g.b.shoulderWidth;
+  // 그림과 같은 몸 어깨 폭(g.sw: 키에 비해 지나친 값은 보정됨)과 비교해야 판정과 그림이 어긋나지 않음
+  const d = shoulder - g.sw;
   const [level, msg]: [Level, string] =
       d < -3  ? ["danger",  "어깨가 매우 꽉 낍니다. 어깨솔기가 어깨끝보다 안쪽에 걸립니다"]
     : d < 0   ? ["warning", "어깨가 약간 꽉 낄 수 있습니다"]
@@ -100,7 +101,8 @@ export function analyzeOutfit(bodyIn: Partial<Body> | null | undefined, outfit: 
     const hemY = g.neckBaseY - t.totalLength;
     const where = `밑단 높이 ${Math.round(hemY)}cm`;
     const [hl, hm]: [Level, string] =
-        hemY > g.waistY + 2       ? ["info", "크롭 기장입니다 (허리 위)"]
+        hemY < 0                  ? ["warning", "상의가 너무 길어 바닥에 끌립니다"]
+      : hemY > g.waistY + 2       ? ["info", "크롭 기장입니다 (허리 위)"]
       : hemY > g.hipY             ? ["ok",   "허리~골반 기장입니다"]
       : hemY > g.crotch - 8       ? ["ok",   "엉덩이를 덮는 기장입니다"]
       : hemY > (g.crotch + g.kneeY) / 2 ? ["info", "허벅지를 덮는 롱 기장입니다"]

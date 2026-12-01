@@ -3,8 +3,9 @@ import axios from "axios";
 import LoginPage from "./LoginPage";
 import { analyzeOutfit, bySeverity } from "./fit/analyze";
 import {
-  BODY_PRESETS, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
-  Dress, FitItem, Level, Pants, PartId, Skirt, Top, withDefaults,
+  BODY_PRESETS, BODY_RANGES, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
+  DRESS_RANGES, Dress, FitItem, Level, PANTS_RANGES, Pants, PartId, Range, SKIRT_RANGES, Skirt, TOP_RANGES, Top,
+  rangeError, withDefaults,
 } from "./fit/types";
 import FitFigure, { LEVEL_COLOR } from "./figure/FitFigure";
 import {
@@ -26,6 +27,32 @@ function useDebounced<T>(value: T, delay = 300): T {
     return () => clearTimeout(t);
   }, [value, delay]);
   return v;
+}
+
+/**
+ * 그림·판정에 쓸 값: 허용 범위 안의 값만 반영하고, 빈 칸이거나 범위를 벗어난 칸은 직전의 정상 값을 유지 (처음엔 기본값).
+ * 예) 어깨에 1231을 넣으면 그 칸만 오류로 표시하고 그림은 이전 어깨 값으로 계속 그림 (옷이 화면 밖으로 튀지 않게)
+ */
+function useInRange<T extends object>(form: Form<T>, ranges: Record<keyof T, Range>, defaults: T): T {
+  const last = useRef<T>(defaults);
+  return useMemo(() => {
+    const next = { ...last.current };
+    for (const k of Object.keys(ranges) as (keyof T)[]) {
+      const v = form[k];
+      if (typeof v === "number" && Number.isFinite(v) && !rangeError(v, ranges[k])) (next as any)[k] = v;
+    }
+    last.current = next;
+    return next;
+  }, [form, ranges]);
+}
+
+/** 범위를 벗어난 칸 목록 ("라벨: 안내" 형태, 저장 전 확인용) */
+function outOfRange<T>(form: Form<T>, fields: FieldSpec[], ranges: Record<keyof T, Range>, prefix: string): string[] {
+  return fields.flatMap((f) => {
+    const v = form[f.key as keyof T];
+    const err = v === "" ? null : rangeError(Number(v), ranges[f.key as keyof T]);
+    return err ? [`${prefix} ${f.label}: ${err}`] : [];
+  });
 }
 
 /** 서버에 저장된 값 중 양수인 것만 기본값 위에 덮어씀 (구버전 데이터에 없는 항목은 기본값 유지) */
@@ -105,14 +132,17 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   }, [userId]);
 
   // ── 입력 → (300ms 뒤) 그림·핏 판정 자동 갱신. 계산은 브라우저에서 바로 하므로 서버 왕복이 없음 ──
-  const dBody = useDebounced(body), dTop = useDebounced(top), dPants = useDebounced(pants);
-  const dSkirt = useDebounced(skirt), dDress = useDebounced(dress);
-  const bodyValue = useMemo(() => withDefaults(dBody, DEFAULT_BODY), [dBody]);
+  //    범위를 벗어난 값은 그림·판정에 쓰지 않음 (useInRange)
+  const bodyValue = useDebounced(useInRange(body, BODY_RANGES, DEFAULT_BODY));
+  const dTop = useDebounced(useInRange(top, TOP_RANGES, DEFAULT_TOP));
+  const dPants = useDebounced(useInRange(pants, PANTS_RANGES, DEFAULT_PANTS));
+  const dSkirt = useDebounced(useInRange(skirt, SKIRT_RANGES, DEFAULT_SKIRT));
+  const dDress = useDebounced(useInRange(dress, DRESS_RANGES, DEFAULT_DRESS));
   const outfit = useMemo(() => ({
-    top: outfitType === "separate" && showTop ? withDefaults(dTop, DEFAULT_TOP) : null,
-    pants: outfitType === "separate" && showBottom && bottomType === "pants" ? withDefaults(dPants, DEFAULT_PANTS) : null,
-    skirt: outfitType === "separate" && showBottom && bottomType === "skirt" ? withDefaults(dSkirt, DEFAULT_SKIRT) : null,
-    dress: outfitType === "dress" ? withDefaults(dDress, DEFAULT_DRESS) : null,
+    top: outfitType === "separate" && showTop ? dTop : null,
+    pants: outfitType === "separate" && showBottom && bottomType === "pants" ? dPants : null,
+    skirt: outfitType === "separate" && showBottom && bottomType === "skirt" ? dSkirt : null,
+    dress: outfitType === "dress" ? dDress : null,
   }), [outfitType, showTop, showBottom, bottomType, dTop, dPants, dSkirt, dDress]);
   const items = useMemo(() => analyzeOutfit(bodyValue, outfit).sort(bySeverity), [bodyValue, outfit]);
   const issues = items.filter((i) => i.level !== "ok");
@@ -130,6 +160,16 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
     if (missing.length) {
       setBodyExpanded(true);
       alert(`신체 치수는 필수 입력 항목입니다. 빠진 값: ${missing.map((f) => f.label).join(", ")}`);
+      return;
+    }
+    // 저장하는 신체·상의·바지 치수 중 범위를 벗어난 값이 있으면 저장하지 않음 (서버도 같은 범위로 거부함)
+    const wrong = [
+      ...outOfRange(body, BODY_FIELDS, BODY_RANGES, "신체"),
+      ...outOfRange(top, TOP_FIELDS, TOP_RANGES, "상의"),
+      ...outOfRange(pants, PANTS_FIELDS, PANTS_RANGES, "바지"),
+    ];
+    if (wrong.length) {
+      alert(`입력 범위를 벗어난 값이 있어 저장할 수 없습니다.\n\n${wrong.join("\n")}`);
       return;
     }
     // 로그인하지 않았으면 로그인 팝업을 띄우고, 로그인되면 handleLoggedIn에서 이어서 저장
@@ -175,8 +215,11 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   };
 
   // ── 화면 조각 ──
-  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false) => {
+  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, ranges: Record<keyof T, Range>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false) => {
     const value = form[spec.key as keyof T] as number | "";
+    const [min, max] = ranges[spec.key as keyof T];
+    const error = value === "" ? null : rangeError(value, [min, max]);
+    const invalid = !!error || (required && value === "");
     return (
       <div key={spec.key} style={{ marginBottom: 7 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -185,13 +228,19 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
             <InfoHint spec={spec} />
           </label>
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <input id={`f-${spec.key}`} name={spec.key} type="number" inputMode="decimal" value={value} onChange={onChange}
+            <input id={`f-${spec.key}`} name={spec.key} type="number" inputMode="decimal" min={min} max={max} value={value} onChange={onChange}
+              aria-invalid={invalid}
               style={{ width: 70, padding: "5px 8px", borderRadius: 6, fontSize: 13, textAlign: "right",
-                       border: `1px solid ${required && value === "" ? "#d93025" : "#dadce0"}` }} />
+                       border: `1px solid ${invalid ? "#d93025" : "#dadce0"}`, background: error ? "#fce8e6" : undefined }} />
             <span style={{ fontSize: 12, color: "#9aa0a6" }}>cm</span>
           </div>
         </div>
-        {spec.flat && value !== "" && (
+        {error && (
+          <div role="alert" style={{ textAlign: "right", fontSize: 11, color: "#d93025", marginTop: 2, lineHeight: 1.4 }}>
+            {error}<br /><span style={{ color: "#9aa0a6" }}>그림에는 이전 값을 사용합니다</span>
+          </div>
+        )}
+        {spec.flat && value !== "" && !error && (
           <div style={{ textAlign: "right", fontSize: 11, color: "#9aa0a6", marginTop: 2 }}>둘레 환산 {Math.round(Number(value) * 2 * 10) / 10}cm</div>
         )}
       </div>
@@ -258,7 +307,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
                 측정 기준이 둘레로 바뀌었습니다. 이전에 저장한 치수에 없는 항목은 기본값으로 채웠으니 확인 후 다시 저장해 주세요.
               </div>
             )}
-            {BODY_FIELDS.map((f) => fieldRow(f, body, onField(setBody, () => setActivePreset(null)), true))}
+            {BODY_FIELDS.map((f) => fieldRow(f, body, BODY_RANGES, onField(setBody, () => setActivePreset(null)), true))}
           </>
         )}
 
@@ -278,15 +327,15 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
 
             <SectionTitle>상의 치수 <Sub>평면 실측</Sub></SectionTitle>
             {colorRow("색상", "top")}
-            {TOP_FIELDS.map((f) => fieldRow(f, top, onField(setTop)))}
+            {TOP_FIELDS.map((f) => fieldRow(f, top, TOP_RANGES, onField(setTop)))}
 
             <SectionTitle>하의 치수 <Sub>평면 실측</Sub></SectionTitle>
             <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
               <ToggleBtn label="바지" active={bottomType === "pants"} onClick={() => setBottomType("pants")} />
               <ToggleBtn label="치마" active={bottomType === "skirt"} onClick={() => setBottomType("skirt")} />
             </div>
-            {bottomType === "pants" && <>{colorRow("색상", "pants")}{PANTS_FIELDS.map((f) => fieldRow(f, pants, onField(setPants)))}</>}
-            {bottomType === "skirt" && <>{colorRow("색상", "skirt")}{SKIRT_FIELDS.map((f) => fieldRow(f, skirt, onField(setSkirt)))}</>}
+            {bottomType === "pants" && <>{colorRow("색상", "pants")}{PANTS_FIELDS.map((f) => fieldRow(f, pants, PANTS_RANGES, onField(setPants)))}</>}
+            {bottomType === "skirt" && <>{colorRow("색상", "skirt")}{SKIRT_FIELDS.map((f) => fieldRow(f, skirt, SKIRT_RANGES, onField(setSkirt)))}</>}
           </>
         )}
 
@@ -294,7 +343,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
           <>
             <SectionTitle>원피스 치수 <Sub>평면 실측</Sub></SectionTitle>
             {colorRow("색상", "dress")}
-            {DRESS_FIELDS.map((f) => fieldRow(f, dress, onField(setDress)))}
+            {DRESS_FIELDS.map((f) => fieldRow(f, dress, DRESS_RANGES, onField(setDress)))}
           </>
         )}
 

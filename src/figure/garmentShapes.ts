@@ -2,7 +2,7 @@ import { BodyGeometry, clamp, lerp, smoothstep, spline } from "../fit/geometry";
 import { riseHeight, skirtTopY, sleeveReach } from "../fit/analyze";
 import { Dress, Pants, PartId, Skirt, Top } from "../fit/types";
 import { ArmModel, SideArmModel, sideArmOutline } from "./bodyShapes";
-import { Pt, mirrorClose, range, smoothPath } from "./path";
+import { Pt, mirrorClose, mirrorX, range, smoothPath } from "./path";
 
 // 옷 외곽선. 옷을 몸 위에 "예쁘게 입히는" 대신, 몸 윤곽과 겹쳐서 간격(여유/조임)이 보이게 하는 것이 목적.
 // 규칙: 옷 둘레 ÷ 몸 둘레 = 비율(r). 화면의 옷 폭 = 몸 폭 × r
@@ -58,7 +58,8 @@ interface TopLikeOpts {
 function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeOpts) {
   const { sw, rU, neckHalf: n, neckBaseY, head, shoulderY, chestY } = g;
   const extra = o.extra || (() => 0);
-  const hemY = Math.min(o.hemY, g.armpitY - 4);
+  // 밑단은 겨드랑이 아래 ~ 바닥 사이 (총장이 키보다 길면 바닥에 끌리는 것으로 보고 바닥에서 멈춤. 판정도 "바닥에 끌림")
+  const hemY = clamp(o.hemY, 0, g.armpitY - 4);
 
   // 정면 몸통 폭
   const dr = drape(g.frontOuter, hemY, g.armpitY, o.drapeW);
@@ -73,7 +74,7 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
     shoulderPts.push([sw / 2 + ex * 0.55, shoulderY - excess * 0.25 + LIFT]);
     S = [sw / 2 + ex, shoulderY - excess * 0.8 + LIFT];
   } else S = [cs2, g.shoulderLineY(cs2) + LIFT];
-  const tight = o.shoulder < g.b.shoulderWidth;
+  const tight = o.shoulder < sw;
 
   // 소매: 팔 중심선을 따라 팔 두께 + 여유. 소매통 치수는 없으므로 여유는 고정값 (어깨가 끼면 거의 붙게)
   const e = tight ? 0.4 : 1.3;
@@ -83,26 +84,24 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
   const outer = arm.limb.side(sOut0, sEnd, (s) => arm.rOut(s) + e, 1, 1.2);
   // 소매 안쪽선이 몸판 옆선과 만나는 곳(겨드랑이 아래 봉제선)을 찾음
   const innerAt = (s: number) => arm.limb.offset(s, arm.rIn(s) + e, -1);
-  let sMeet = sEnd;
+  let sMeet = sEnd, met = false;
   for (let s = arm.sArmpit; s <= sEnd; s += 0.5) {
     const p = innerAt(s);
-    if (p[0] >= gHalf(p[1])) { sMeet = s; break; }
+    if (p[0] >= gHalf(p[1])) { sMeet = s; met = true; break; }
   }
+  // 몸판이 팔보다 넓은 아주 큰 옷(가슴 단면이 몸보다 훨씬 큼)은 소매가 몸판 안에 들어가 둘이 만나는 지점이 없음.
+  // 이때 한 외곽선으로 이으면 몸판 옆선이 소매 끝 높이에서 시작해 몸판이 띠처럼 그려지므로,
+  // 몸판(어깨솔기 → 겨드랑이 높이의 몸판 옆선 → 밑단)과 소매를 따로 그림 (겹치는 부분은 한 덩어리로 칠해짐)
+  const wide = !met && innerAt(sEnd)[1] < g.armpitY;
   const inner = range(sEnd, sMeet, 1.2).map(innerAt);
   const meetY = innerAt(sMeet)[1];
+  const hem: Pt[] = [[gHalf(hemY), hemY], [gHalf(hemY) * 0.5, hemY - 0.25], [0, hemY - 0.3]];
+  const neck: Pt[] = [[0, neckBaseY - head * 0.32], [n * 0.75, neckBaseY - head * 0.22], ...shoulderPts, S];
 
-  const right: Pt[] = [
-    [0, neckBaseY - head * 0.32],
-    [n * 0.75, neckBaseY - head * 0.22],
-    ...shoulderPts,
-    S,
-    ...outer,
-    ...inner,
-    ...range(Math.min(meetY, g.armpitY) - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt),
-    [gHalf(hemY), hemY],
-    [gHalf(hemY) * 0.5, hemY - 0.25],
-    [0, hemY - 0.3],
-  ];
+  const right: Pt[] = wide
+    ? [...neck, ...range(g.armpitY - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt), ...hem]
+    : [...neck, ...outer, ...inner, ...range(Math.min(meetY, g.armpitY) - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt), ...hem];
+  const sleeve: Pt[] = wide ? [S, ...outer, ...range(sEnd, arm.sArmpit, 1.2).map(innerAt)] : [];
 
   // 측면: 앞/뒤 윤곽을 같은 비율로. 가슴 위는 비율 효과를 어깨 쪽으로 갈수록 줄여 목이 부풀지 않게
   const dF = drape(g.sideFront, hemY, chestY, o.drapeW, 1);
@@ -129,7 +128,7 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
 
   const shape: GarmentShape = {
     front: {
-      fills: [smoothPath(mirrorClose(right))],
+      fills: [smoothPath(mirrorClose(right)), ...(wide ? [smoothPath(sleeve), smoothPath(mirrorX(sleeve))] : [])],
       details: [],
       anchors: {},
       // 비교 기준점: 어깨끝점(어깨솔기와 비교), 긴소매일 때 손목(소매끝과 비교)

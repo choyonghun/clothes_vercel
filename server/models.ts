@@ -1,5 +1,7 @@
 // 기존 Java 모델(BodySize, ClothSize, PantsSize, User)과 Bean Validation 규칙을 그대로 옮김.
 // 검증 실패 시 응답도 Java GlobalExceptionHandler와 같은 { 필드명: 메시지 } 형태
+// 치수 [최소, 최대] 허용 범위는 화면과 같은 값을 씀 (src/fit/types.ts) — 화면에서 통과한 값이 서버에서 거부되는 일이 없도록
+import { BODY_RANGES, PANTS_RANGES, TOP_RANGES, type Range } from "../src/fit/types";
 
 // 측정 기준: 신체 굵기는 둘레, 의류는 평면 실측(단면). 자세한 정의는 src/fit/types.ts
 export interface BodySize {
@@ -24,19 +26,6 @@ export type FieldErrors = Record<string, string>;
 
 export class InvalidInput extends Error {}
 
-// [최소, 최대] — 어노테이션 값과 같은 문자열로 둬야 메시지가 "250.0"처럼 Java와 동일하게 나옴
-type Range = [string, string];
-const BODY_RANGES: Record<Exclude<keyof BodySize, "userId">, Range> = {
-  height: ["50.0", "250.0"], shoulderWidth: ["20.0", "100.0"], armLength: ["20.0", "120.0"], legLength: ["20.0", "150.0"],
-  chestCirc: ["40.0", "200.0"], waistCirc: ["35.0", "200.0"], hipCirc: ["40.0", "200.0"], thighCirc: ["20.0", "120.0"],
-};
-const CLOTH_RANGES: Record<"shoulder" | "chestWidth" | "totalLength" | "sleeveLength", Range> = {
-  shoulder: ["20.0", "100.0"], chestWidth: ["20.0", "120.0"], totalLength: ["20.0", "200.0"], sleeveLength: ["5.0", "120.0"],
-};
-// 바지 길이는 안쪽 기장이라 반바지면 10cm 안팎도 가능
-const PANTS_RANGES: Record<"pantsLength" | "waist" | "thighWidth" | "rise", Range> = {
-  pantsLength: ["5.0", "200.0"], waist: ["15.0", "100.0"], thighWidth: ["8.0", "60.0"], rise: ["10.0", "60.0"],
-};
 
 /** Java의 primitive double 필드처럼: 값이 없거나 빈 문자열이면 0, 숫자 문자열은 숫자로, 그 외는 형식 오류 */
 export function num(v: unknown): number {
@@ -59,10 +48,11 @@ function str(v: unknown): string | null {
   return v;
 }
 
+// 메시지의 숫자는 Java 어노테이션 표기처럼 "250.0" 형태로
 function checkRanges(obj: Record<string, any>, ranges: Record<string, Range>, errors: FieldErrors) {
   for (const [field, [min, max]] of Object.entries(ranges)) {
-    if (obj[field] < Number(min)) errors[field] = `다음 값 이상이어야 합니다 ${min}`;
-    else if (obj[field] > Number(max)) errors[field] = `다음 값 이하여야 합니다 ${max}`;
+    if (obj[field] < min) errors[field] = `다음 값 이상이어야 합니다 ${min.toFixed(1)}`;
+    else if (obj[field] > max) errors[field] = `다음 값 이하여야 합니다 ${max.toFixed(1)}`;
   }
 }
 
@@ -101,7 +91,7 @@ export function parseClothSize(input: unknown) {
   };
   const errors: FieldErrors = {};
   checkUserId(value.userId, errors);
-  checkRanges(value, CLOTH_RANGES, errors);
+  checkRanges(value, TOP_RANGES, errors);
   checkColor(value.color, errors);
   return { value, errors };
 }

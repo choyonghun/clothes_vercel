@@ -85,6 +85,33 @@ export const BODY_PRESETS: Record<string, Body> = {
   통통한: { height: 175, shoulderWidth: 49, armLength: 61, legLength: 78, chestCirc: 110, waistCirc: 100, hipCirc: 108, thighCirc: 64 },
 };
 
+// ─── 입력 허용 범위 [최소, 최대] (cm) ───────────────────────────
+// 화면(입력 칸 검사, 범위를 벗어난 값은 그림·판정에 쓰지 않음)과 서버(저장 시 검사, server/models.ts)가 같은 값을 씀.
+// 범위 밖 값(예: 어깨 1231cm)을 그대로 그리면 옷 외곽선이 화면 밖·바닥 아래로 튀어 그림이 무너짐
+export type Range = readonly [number, number];
+export const BODY_RANGES: Record<keyof Body, Range> = {
+  height: [50, 250], shoulderWidth: [20, 100], armLength: [20, 120], legLength: [20, 150],
+  chestCirc: [40, 200], waistCirc: [35, 200], hipCirc: [40, 200], thighCirc: [20, 120],
+};
+// 옷 어깨 너비는 아주 큰 오버핏(드롭숄더)까지 200cm 허용. 몸 어깨보다 많이 넓으면 어깨솔기가 팔을 따라 내려가게 그려짐
+export const TOP_RANGES: Record<keyof Top, Range> = {
+  shoulder: [20, 200], chestWidth: [20, 120], totalLength: [20, 200], sleeveLength: [5, 120],
+};
+// 바지 길이는 안쪽 기장이라 반바지면 10cm 안팎도 가능
+export const PANTS_RANGES: Record<keyof Pants, Range> = {
+  pantsLength: [5, 200], waist: [15, 100], thighWidth: [8, 60], rise: [10, 60],
+};
+// 치마·원피스는 서버에 저장하지 않지만 그림이 무너지지 않도록 같은 기준으로 제한
+export const SKIRT_RANGES: Record<keyof Skirt, Range> = { skirtLength: [5, 150], waist: [15, 100] };
+export const DRESS_RANGES: Record<keyof Dress, Range> = {
+  shoulder: [20, 200], totalLength: [20, 200], sleeveLength: [5, 120], waist: [15, 100],
+};
+
+/** 범위를 벗어나면 안내 문구, 정상이면 null */
+export function rangeError(v: number, [min, max]: Range): string | null {
+  return v < min || v > max ? `${min}~${max}cm 사이로 입력해 주세요` : null;
+}
+
 /** 0·빈값·숫자가 아닌 값이면 기본값 (입력 중인 빈 칸 때문에 그림이 무너지지 않도록) */
 export function pos(v: unknown, fallback: number): number {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
