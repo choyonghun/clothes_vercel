@@ -16,7 +16,8 @@ let cachedKey: Buffer | null = null;
 
 function key(): Buffer {
   if (cachedKey) return cachedKey;
-  const k = process.env.DATA_ENCRYPTION_KEY;
+  // Vercel 화면에 값을 붙여 넣을 때 섞이기 쉬운 앞뒤 공백·줄바꿈·따옴표는 무시
+  const k = process.env.DATA_ENCRYPTION_KEY?.trim().replace(/^["']|["']$/g, "").trim();
   if (k) {
     const buf = /^[0-9a-fA-F]{64}$/.test(k) ? Buffer.from(k, "hex") : Buffer.from(k, "base64");
     if (buf.length !== 32) throw new Error("DATA_ENCRYPTION_KEY는 32바이트 값(16진수 64자)이어야 합니다.");
