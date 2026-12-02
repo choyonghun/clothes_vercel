@@ -2,7 +2,7 @@ import { BodyGeometry, clamp, lerp, smoothstep, spline } from "../fit/geometry";
 import { riseHeight, skirtTopY, sleeveReach } from "../fit/analyze";
 import { Dress, Pants, PartId, Skirt, Top } from "../fit/types";
 import { ArmModel, SideArmModel, sideArmOutline } from "./bodyShapes";
-import { Pt, mirrorClose, mirrorX, range, smoothPath } from "./path";
+import { Limb, Pt, mirrorClose, mirrorX, range, smoothPath } from "./path";
 
 // 옷 외곽선. 옷을 몸 위에 "예쁘게 입히는" 대신, 몸 윤곽과 겹쳐서 간격(여유/조임)이 보이게 하는 것이 목적.
 // 규칙: 옷 둘레 ÷ 몸 둘레 = 비율(r). 화면의 옷 폭 = 몸 폭 × r
@@ -17,6 +17,8 @@ export interface GarmentView {
   anchors: Anchors;
   /** 비교 기준이 되는 몸의 점 (어깨끝점, 손목 등) */
   refs: Pt[];
+  /** 옷이 몸보다 넓게 그려질 때 그림 영역을 넓히기 위한 가장 바깥 x (좌우 대칭, cm) */
+  maxX?: number;
 }
 
 export interface GarmentShape {
@@ -45,6 +47,13 @@ function drape(f: (y: number) => number, lo: number, hi: number, w: (y: number) 
   };
 }
 
+/** 팔 중심선을 따라 갈 수 있는 최대 길이: 손끝 너머로는 마지막 마디 방향으로 곧게 이어지고, 바깥 폭 r까지 바닥(y=0)을 넘지 않는 데까지 */
+function reachToFloor(limb: Limb, r: number): number {
+  let s = limb.length;
+  while (s < limb.length + 400 && limb.at(s + 0.5).p[1] - r > 0.3) s += 0.5;
+  return s;
+}
+
 // ─── 상의형 (상의 / 원피스 상체) ───────────────────────────────
 interface TopLikeOpts {
   shoulder: number;
@@ -65,25 +74,61 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
   const dr = drape(g.frontOuter, hemY, g.armpitY, o.drapeW);
   const gHalf = (y: number) => dr(Math.min(y, g.armpitY)) * o.ratio(y) + extra(y);
 
-  // 어깨솔기 끝(S): 옷 어깨가 몸보다 좁으면 어깨끝점 안쪽, 넓으면 팔 쪽으로 처져 내려감
   const cs2 = o.shoulder / 2, LIFT = 0.45;
-  const shoulderPts: Pt[] = range(n + 0.5, Math.min(cs2, sw / 2), 1).map((x) => [x, g.shoulderLineY(x) + LIFT] as Pt);
-  let S: Pt;
-  if (cs2 > sw / 2) {
-    const excess = cs2 - sw / 2, ex = Math.min(excess, 0.5 * rU + 1.2);
-    shoulderPts.push([sw / 2 + ex * 0.55, shoulderY - excess * 0.25 + LIFT]);
-    S = [sw / 2 + ex, shoulderY - excess * 0.8 + LIFT];
-  } else S = [cs2, g.shoulderLineY(cs2) + LIFT];
   const tight = o.shoulder < sw;
+  const drop = cs2 > sw / 2;   // 옷 어깨가 몸 어깨보다 넓음 (드롭숄더·오버핏)
 
-  // 소매: 팔 중심선을 따라 팔 두께 + 여유. 소매통 치수는 없으므로 여유는 고정값 (어깨가 끼면 거의 붙게)
+  // 소매: 팔 중심선을 따라 팔 두께 + 여유. 소매통 치수는 없으므로 여유는 고정값 (어깨가 끼면 거의 붙게).
+  // 손목 아래로는 손을 덮도록 손목 굵기를 유지하고, 팔보다 길면 손끝 너머로 곧게 이어짐 (바닥에서 멈춤)
   const e = tight ? 0.4 : 1.3;
-  const sEnd = clamp(sleeveReach(g, o.shoulder, o.sleeveLength) - 0.85 * rU, 2, arm.sTip - 1);
-  const cosT = Math.cos((arm.th * Math.PI) / 180);
-  const sOut0 = clamp((arm.J[1] - S[1]) / cosT, 0, sEnd - 1);
-  const outer = arm.limb.side(sOut0, sEnd, (s) => arm.rOut(s) + e, 1, 1.2);
+  const wristOut = arm.rOut(arm.sWrist), wristIn = arm.rIn(arm.sWrist);
+  const rO = (s: number) => Math.max(arm.rOut(s), wristOut) + e;
+  const rI = (s: number) => Math.max(arm.rIn(s), wristIn) + e;
+  const sEnd = clamp(sleeveReach(g, o.shoulder, o.sleeveLength) - 0.85 * rU, 2, reachToFloor(arm.limb, wristOut + e));
+
+  // 어깨솔기 끝(S)
+  // - 옷 어깨가 몸보다 좁거나 같으면: 어깨선 위, 어깨끝점 안쪽
+  // - 넓으면: 옷 어깨선이 마네킹 어깨끝 바깥으로 (옷 어깨 ÷ 2)까지 그대로 뻗어 "어깨가 넓은 옷"으로 보이게 하고,
+  //   그 끝(어깨솔기)에서 남는 천이 팔 쪽으로 늘어져 아래에서 소매(팔 바깥선 + 여유)와 이어짐.
+  //   (솔기를 팔 위로 끌어내려 그리면 어깨 부분이 몸에 딱 붙어 오프숄더처럼 보임)
+  const shoulderPts: Pt[] = range(n + 0.5, Math.min(cs2, sw / 2), 1).map((x) => [x, g.shoulderLineY(x) + LIFT] as Pt);
+  const sStart = drop ? 0 : clamp((arm.J[1] - (g.shoulderLineY(cs2) + LIFT)) / Math.cos((arm.th * Math.PI) / 180), 0, sEnd - 1);
+  const sVals = range(sStart, sEnd, 1.2);
+  const outer = sVals.map((s) => arm.limb.offset(s, rO(s), 1));
+  let S: Pt = [cs2, g.shoulderLineY(cs2) + LIFT];
+  let outerEdge: Pt[] = outer;               // 어깨솔기 다음부터 소매 끝(바깥)까지의 외곽선
+  if (drop) {
+    const over = cs2 - sw / 2;               // 몸 어깨끝 밖으로 나간 옷 어깨 (한쪽)
+    const SLOPE = 0.18;                      // 어깨선 기울기를 이어받아 바깥으로 살짝 내려감 (약 10°)
+    const y0 = shoulderY + LIFT;
+    S = [cs2, y0 - SLOPE * over];
+    const ext: Pt[] = range(sw / 2 + 1, cs2 - 0.5, 1.5).map((x) => [x, y0 - SLOPE * (x - sw / 2)] as Pt);
+    // 마네킹 어깨(삼각근)와 팔 바깥선(+여유): 늘어진 천이 이 안으로 들어가 팔을 뚫지 않도록 하는 경계
+    const body: Pt[] = [
+      [sw / 2, y0], [sw / 2 + 0.3 * rU + e * 0.5, shoulderY - 0.12 * rU + e * 0.8],
+      [sw / 2 + 0.5 * rU + e * 0.9, shoulderY - 0.4 * rU + e * 0.4], ...outer,
+    ];
+    const envX = (y: number) => {
+      let x = -Infinity;
+      for (let i = 1; i < body.length; i++) {
+        const [a, b] = [body[i - 1], body[i]];
+        if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) x = Math.max(x, lerp(a[0], b[0], (y - a[1]) / (b[1] - a[1])));
+      }
+      return x;
+    };
+    // 천이 팔에 다시 닿는 곳: 많이 넓을수록 팔 아래쪽 (소매보다 길면 소매 끝)
+    const sJoin = Math.min(sEnd, sStart + 1.5 * over);
+    const J = arm.limb.offset(sJoin, rO(sJoin), 1);
+    const hang: Pt[] = J[1] < S[1] - 1
+      ? range(S[1] - 1, J[1] + 0.5, 1).map((y) => {
+          const t = (S[1] - y) / (S[1] - J[1]);
+          return [Math.max(lerp(S[0], J[0], smoothstep(t)), envX(y)), y] as Pt;
+        })
+      : [];
+    outerEdge = [...ext, S, ...hang, J, ...outer.filter((_, i) => sVals[i] > sJoin + 0.6)];
+  }
   // 소매 안쪽선이 몸판 옆선과 만나는 곳(겨드랑이 아래 봉제선)을 찾음
-  const innerAt = (s: number) => arm.limb.offset(s, arm.rIn(s) + e, -1);
+  const innerAt = (s: number) => arm.limb.offset(s, rI(s), -1);
   let sMeet = sEnd, met = false;
   for (let s = arm.sArmpit; s <= sEnd; s += 0.5) {
     const p = innerAt(s);
@@ -96,12 +141,13 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
   const inner = range(sEnd, sMeet, 1.2).map(innerAt);
   const meetY = innerAt(sMeet)[1];
   const hem: Pt[] = [[gHalf(hemY), hemY], [gHalf(hemY) * 0.5, hemY - 0.25], [0, hemY - 0.3]];
-  const neck: Pt[] = [[0, neckBaseY - head * 0.32], [n * 0.75, neckBaseY - head * 0.22], ...shoulderPts, S];
+  const neck: Pt[] = [[0, neckBaseY - head * 0.32], [n * 0.75, neckBaseY - head * 0.22], ...shoulderPts, ...(drop ? [] : [S])];
+  const shoulderEnd: Pt = drop ? [sw / 2, shoulderY + LIFT] : S;
 
   const right: Pt[] = wide
     ? [...neck, ...range(g.armpitY - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt), ...hem]
-    : [...neck, ...outer, ...inner, ...range(Math.min(meetY, g.armpitY) - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt), ...hem];
-  const sleeve: Pt[] = wide ? [S, ...outer, ...range(sEnd, arm.sArmpit, 1.2).map(innerAt)] : [];
+    : [...neck, ...outerEdge, ...inner, ...range(Math.min(meetY, g.armpitY) - 1, hemY + 0.5, 1).map((y) => [gHalf(y), y] as Pt), ...hem];
+  const sleeve: Pt[] = wide ? [shoulderEnd, ...outerEdge, ...range(sEnd, arm.sArmpit, 1.2).map(innerAt)] : [];
 
   // 측면: 앞/뒤 윤곽을 같은 비율로. 가슴 위는 비율 효과를 어깨 쪽으로 갈수록 줄여 목이 부풀지 않게
   const dF = drape(g.sideFront, hemY, chestY, o.drapeW, 1);
@@ -124,7 +170,7 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
     [g.sideFront(yFn) + 0.3, yFn],
     [g.sideFront(yFn) * 0.45, neckBaseY - head * 0.08],
   ];
-  const sSide = clamp(sleeveReach(g, o.shoulder, o.sleeveLength) - 0.85 * rU, 2, sArm.sTip - 1);
+  const sSide = clamp(sleeveReach(g, o.shoulder, o.sleeveLength) - 0.85 * rU, 2, reachToFloor(sArm.limb, sArm.rFront(sArm.sWrist) + e));
 
   const shape: GarmentShape = {
     front: {
@@ -133,6 +179,7 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
       anchors: {},
       // 비교 기준점: 어깨끝점(어깨솔기와 비교), 긴소매일 때 손목(소매끝과 비교)
       refs: sEnd > arm.Lu ? [[sw / 2, shoulderY], arm.limb.at(arm.sWrist).p] : [[sw / 2, shoulderY]],
+      maxX: Math.max(...right.map((p) => p[0]), ...sleeve.map((p) => p[0])),
     },
     side: {
       fills: [smoothPath(side)],
@@ -180,7 +227,7 @@ export function dressShape(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, d
     "dress.waist": [-r.gHalf(waistY), waistY],
     "dress.length": [r.gHalf(r.hemY) * 0.6, r.hemY],
   };
-  r.shape.front.details = [smoothPath([[-r.gHalf(waistY), waistY], [0, waistY - 0.4], [r.gHalf(waistY), waistY]], false)];
+  r.shape.front.details = [...r.shape.front.details, smoothPath([[-r.gHalf(waistY), waistY], [0, waistY - 0.4], [r.gHalf(waistY), waistY]], false)];
   r.shape.side.anchors = { "dress.length": [r.gF(r.hemY), r.hemY], "dress.sleeve": r.cuffSide };
   return r.shape;
 }

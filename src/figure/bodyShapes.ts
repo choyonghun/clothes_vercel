@@ -143,14 +143,23 @@ export function sideArm(g: BodyGeometry) {
   return { J, Lu, Lf, sWrist, sTip, limb, rFront, rBack };
 }
 
+/**
+ * 측면 팔 윤곽. ease > 0 이면 소매: 손목 아래로는 손을 덮도록 손목 굵기를 유지하고,
+ * s1이 손끝보다 길면 손끝 너머로 곧게 이어지며 끝은 뚫린 소맷부리로 닫음 (몸의 팔은 ease = 0, 손끝에서 둥글게 닫음)
+ */
 export function sideArmOutline(a: SideArmModel, rU: number, ease = 0, s1 = a.sTip): Pt[] {
   const [x, y] = a.J, r = rU + ease;
-  const end = Math.min(s1, a.sTip);
+  const sleeve = ease > 0;
+  const end = sleeve ? s1 : Math.min(s1, a.sTip);
+  const tipClose = !sleeve && end === a.sTip;
+  const wF = a.rFront(a.sWrist), wB = a.rBack(a.sWrist);
+  const rF = (s: number) => (sleeve ? Math.max(a.rFront(s), wF) : a.rFront(s)) + ease;
+  const rB = (s: number) => (sleeve ? Math.max(a.rBack(s), wB) : a.rBack(s)) + ease;
   return [
     [x - r * 1.0, y], [x - r * 0.72, y + r * 0.72], [x, y + r * 0.98], [x + r * 0.7, y + r * 0.7],
-    ...a.limb.side(0, end - (end === a.sTip ? 0.4 : 0), (s) => a.rFront(s) + ease, 1, 1.2),
-    ...(end === a.sTip ? [a.limb.at(a.sTip).p] : []),
-    ...a.limb.side(end - (end === a.sTip ? 0.4 : 0), 0, (s) => a.rBack(s) + ease, -1, 1.2),
+    ...a.limb.side(0, end - (tipClose ? 0.4 : 0), rF, 1, 1.2),
+    ...(tipClose ? [a.limb.at(a.sTip).p] : []),
+    ...a.limb.side(end - (tipClose ? 0.4 : 0), 0, rB, -1, 1.2),
   ];
 }
 

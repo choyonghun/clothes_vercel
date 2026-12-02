@@ -50,7 +50,8 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
 
   const { g, fb, sb, layers } = scene;
   const top = Math.max(200, g.H + 14), bottom = -8;
-  const fW = Math.max(44, fb.maxX + 8);
+  // 어깨가 아주 넓은 상의처럼 옷이 몸보다 넓으면 그 폭까지 담음 (옆의 측면 그림을 침범하지 않도록)
+  const fW = Math.max(44, fb.maxX + 8, ...layers.map((l) => (l.shape.front.maxX ?? 0) + 6));
   const front = { x0: -fW - 12, x1: fW };
   const side = { x0: Math.min(sb.minX, -24) - 10, x1: Math.max(sb.maxX, 26) + 10 };
   const viewH = top - bottom;
