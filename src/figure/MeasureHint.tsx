@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { bodyGeometry } from "../fit/geometry";
 import { DEFAULT_BODY } from "../fit/types";
 import { frontBody } from "./bodyShapes";
@@ -40,7 +40,8 @@ export const TOP_FIELDS: FieldSpec[] = [
 ];
 
 export const PANTS_FIELDS: FieldSpec[] = [
-  { key: "pantsLength", label: "안쪽 기장", desc: "가랑이 봉제선에서 밑단까지 (인심). 쇼핑몰 '총장'은 허리부터 재는 값이라 다릅니다", diagram: { kind: "pants", line: [51.4, 40, 53, 94] } },
+  // 쇼핑몰 실측표는 "총장"으로 적으므로 총장을 입력받고, 안쪽 기장(pantsLength)은 총장 − 밑위로 계산 (FittingPage)
+  { key: "pantsTotal", label: "총장 (허리~밑단)", desc: "허리밴드 위에서 밑단까지 바깥 옆선 길이. 쇼핑몰 실측표의 '총장'을 그대로 넣으세요. 안쪽 기장(가랑이~밑단)은 총장 − 밑위로 자동 계산합니다", diagram: { kind: "pants", line: [76, 8, 73, 94] } },
   { key: "waist", label: "허리 단면", desc: "평평하게 놓고 허리밴드 양 끝 사이 거리. 둘레 = 단면 × 2", diagram: { kind: "pants", line: [30, 9, 70, 9] }, flat: true },
   { key: "thighWidth", label: "허벅지 단면", desc: "가랑이 바로 아래에서 다리통 양 끝 사이 거리. 둘레 = 단면 × 2", diagram: { kind: "pants", line: [50.5, 41, 71.9, 41] }, flat: true },
   { key: "rise", label: "밑위", desc: "가랑이 봉제선에서 허리밴드 위까지 (앞 밑위, 보통 24~30cm)", diagram: { kind: "pants", line: [50, 38, 50, 8] } },
@@ -123,19 +124,45 @@ export function DiagramView({ diagram }: { diagram: Diagram }) {
   );
 }
 
+const TIP_W = 250;
+
 export function InfoHint({ spec }: { spec: FieldSpec }) {
   const [open, setOpen] = useState(false);
+  // 좁은 화면(휴대폰)에서는 오른쪽에 띄우면 잘리므로 "?" 바로 아래, 화면 안쪽에 고정 위치로 띄움
+  const [fixedAt, setFixedAt] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    const narrow = window.innerWidth < 640;
+    setFixedAt(narrow && r ? { left: Math.max(8, Math.min(r.left - 24, window.innerWidth - Math.min(TIP_W, window.innerWidth - 16) - 8)),
+      // 화면 아래쪽 칸이면 "?" 위로 띄워서 설명이 화면 밖으로 내려가지 않게
+      ...(r.bottom > window.innerHeight * 0.55 ? { bottom: window.innerHeight - r.top + 8 } : { top: r.bottom + 8 }) } : null);
+    setOpen(true);
+  };
+  // 터치 기기는 "마우스를 뗌"이 없으므로 바깥을 누르거나 화면을 스크롤하면 닫음
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const close = () => setOpen(false);
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("scroll", close, { passive: true });
+    return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("scroll", close); };
+  }, [open]);
   return (
-    <span style={{ position: "relative", display: "inline-flex" }}
-          onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
-          onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
+    <span ref={ref} style={{ position: "relative", display: "inline-flex" }}
+          onMouseEnter={show} onMouseLeave={() => setOpen(false)}
+          onFocus={show} onBlur={() => setOpen(false)}
+          // "?"는 입력 칸의 <label> 안에 있어서, 누르면 입력 칸으로 포커스가 넘어가 설명이 바로 닫히고 휴대폰 키보드가 올라옴 → 막음
+          onClick={(e) => { e.preventDefault(); show(); }}>
       <span tabIndex={0} aria-label={`${spec.label} 측정 방법`} style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center", width: 15, height: 15, borderRadius: 8,
         border: "1px solid #bdc1c6", color: "#80868b", fontSize: 10, fontWeight: 700, cursor: "help", marginLeft: 4,
       }}>?</span>
       {open && (
         <div role="tooltip" style={{
-          position: "absolute", left: "calc(100% + 10px)", top: -12, zIndex: 30, width: 250,
+          ...(fixedAt
+            ? { position: "fixed", left: fixedAt.left, top: fixedAt.top, bottom: fixedAt.bottom, width: `min(${TIP_W}px, calc(100vw - 16px))`, boxSizing: "border-box" }
+            : { position: "absolute", left: "calc(100% + 10px)", top: -12, width: TIP_W }), zIndex: 30,
           background: "#fff", border: "1px solid #e0e0e0", borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.14)",
           padding: 10, display: "flex", gap: 10, alignItems: "center", whiteSpace: "normal", fontWeight: 400, textAlign: "left", cursor: "default",
         }}>

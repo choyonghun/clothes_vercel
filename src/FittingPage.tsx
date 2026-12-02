@@ -5,10 +5,11 @@ import { analyzeOutfit, bySeverity } from "./fit/analyze";
 import { bodyGeometry, drawnBody } from "./fit/geometry";
 import {
   BODY_PRESETS, BODY_RANGES, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
-  DRESS_RANGES, Dress, FitItem, Level, PANTS_RANGES, Pants, PartId, Range, SKIRT_RANGES, Skirt, TOP_RANGES, Top,
+  DRESS_RANGES, Dress, FitItem, Level, PANTS_RANGES, PANTS_TOTAL_RANGE, Pants, PartId, Range, SKIRT_RANGES, Skirt, TOP_RANGES, Top,
   rangeError, withDefaults,
 } from "./fit/types";
 import FitFigure, { LEVEL_COLOR } from "./figure/FitFigure";
+import { CAN_HOVER, PHONE, TABLET, useMedia } from "./useMedia";
 import {
   BODY_FIELDS, DRESS_FIELDS, FieldSpec, InfoHint, PANTS_FIELDS, SKIRT_FIELDS, TOP_FIELDS,
 } from "./figure/MeasureHint";
@@ -19,6 +20,11 @@ type OutfitType = "separate" | "dress";
 type BottomType = "pants" | "skirt";
 
 const MY_PRESET = "내 치수";
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+/** 바지 안쪽 기장 = 총장 − 밑위 (쇼핑몰 실측표는 총장으로 적으므로 총장을 입력받아 계산). 둘 중 하나라도 비어 있으면 빈 칸 */
+const inseamOf = (total: number | "", rise: number | ""): number | "" => (total === "" || rise === "" ? "" : round1(total - rise));
+const PANTS_FORM_RANGES = { ...PANTS_RANGES, pantsTotal: PANTS_TOTAL_RANGE };
 
 /** 입력이 멈춘 뒤 delay(ms)가 지나면 값을 반영 (타이핑 도중 "1"→"17"→"175"마다 그림이 요동치지 않게) */
 function useDebounced<T>(value: T, delay = 300): T {
@@ -89,6 +95,8 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   const [body, setBody] = useState<Form<Body>>(DEFAULT_BODY);
   const [top, setTop] = useState<Form<Top>>(DEFAULT_TOP);
   const [pants, setPants] = useState<Form<Pants>>(DEFAULT_PANTS);
+  // 화면에서 입력받는 바지 총장. 저장·판정에는 pants.pantsLength(= 총장 − 밑위)를 씀
+  const [pantsTotal, setPantsTotal] = useState<number | "">(DEFAULT_PANTS.pantsLength + DEFAULT_PANTS.rise);
   const [skirt, setSkirt] = useState<Form<Skirt>>(DEFAULT_SKIRT);
   const [dress, setDress] = useState<Form<Dress>>(DEFAULT_DRESS);
   const [colors, setColors] = useState({ top: "#ff7043", pants: "#1565c0", skirt: "#e91e63", dress: "#9c27b0" });
@@ -105,6 +113,10 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   const [showOk, setShowOk] = useState(false);
   // 로그인 팝업: null이면 닫힘
   const [loginOpen, setLoginOpen] = useState<LoginReason | null>(null);
+  // 휴대폰이면 세 칸을 위아래로, 태블릿이면 핏 가이드만 아래 줄로
+  const phone = useMedia(PHONE);
+  const tablet = useMedia(TABLET);
+  const canHover = useMedia(CAN_HOVER, true);
   // 로그인 직후 바로 저장하는 경우엔 서버의 예전 값을 불러와 입력값을 덮어쓰지 않도록 건너뜀
   const skipLoad = useRef(false);
 
@@ -125,7 +137,9 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
           if (data.cloth.color) setColors((c) => ({ ...c, top: data.cloth.color }));
         }
         if (data.pants?.pantsLength > 0) {
-          setPants(mergeSaved(data.pants, DEFAULT_PANTS).value);
+          const saved = mergeSaved(data.pants, DEFAULT_PANTS).value;
+          setPants(saved);
+          setPantsTotal(round1(saved.pantsLength + saved.rise));
           if (data.pants.color) setColors((c) => ({ ...c, pants: data.pants.color }));
         }
       } catch (e) { console.error("데이터 로딩 실패:", e); }
@@ -156,6 +170,25 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
       after?.();
     };
 
+  // 총장·밑위가 바뀌면 안쪽 기장을 다시 계산 (실측표의 총장·밑위를 어떤 순서로 넣어도 같은 결과)
+  const onPantsField = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name, value } = e.target;
+    const v = value === "" ? "" : Number(value);
+    if (name === "pantsTotal") {
+      setPantsTotal(v);
+      setPants((p) => ({ ...p, pantsLength: inseamOf(v, p.rise) }));
+    } else if (name === "rise") {
+      setPants((p) => ({ ...p, rise: v, pantsLength: inseamOf(pantsTotal, v) }));
+    } else {
+      setPants((p) => ({ ...p, [name]: v }));
+    }
+  };
+  const pantsForm = { ...pants, pantsTotal };
+  const inseamError = pants.pantsLength === "" ? null : rangeError(pants.pantsLength, PANTS_RANGES.pantsLength);
+  const inseamHint = pants.pantsLength === "" ? null
+    : inseamError ? null : `→ 안쪽 기장 ${pants.pantsLength}cm (총장 − 밑위)`;
+  const inseamNote = inseamError ? `안쪽 기장(총장 − 밑위)이 ${pants.pantsLength}cm라 반영할 수 없습니다. 총장과 밑위를 확인해 주세요` : null;
+
   const sendToServer = () => {
     const missing = BODY_FIELDS.filter((f) => body[f.key as keyof Body] === "");
     if (missing.length) {
@@ -167,7 +200,8 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
     const wrong = [
       ...outOfRange(body, BODY_FIELDS, BODY_RANGES, "신체"),
       ...outOfRange(top, TOP_FIELDS, TOP_RANGES, "상의"),
-      ...outOfRange(pants, PANTS_FIELDS, PANTS_RANGES, "바지"),
+      ...outOfRange(pantsForm, PANTS_FIELDS, PANTS_FORM_RANGES, "바지"),
+      ...(inseamError ? [`바지 안쪽 기장(총장 − 밑위): ${inseamError}`] : []),
     ];
     if (wrong.length) {
       alert(`입력 범위를 벗어난 값이 있어 저장할 수 없습니다.\n\n${wrong.join("\n")}`);
@@ -208,6 +242,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
       const data = error?.response?.data;
       // 검증 실패(400)는 { 필드명: 메시지 } 형태 → 화면 라벨로 바꿔서 보여줌
       const labels = Object.fromEntries([...BODY_FIELDS, ...TOP_FIELDS, ...PANTS_FIELDS].map((f) => [f.key, f.label]));
+      labels.pantsLength = "바지 안쪽 기장(총장 − 밑위)";
       const msg = data && typeof data === "object"
         ? Object.entries(data).map(([field, m]) => `${labels[field] || field}: ${m}`).join("\n")
         : data || error?.message || "알 수 없는 오류";
@@ -225,7 +260,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   };
 
   // ── 화면 조각 ──
-  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, ranges: Record<keyof T, Range>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false, note?: string | null) => {
+  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, ranges: Record<keyof T, Range>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false, note?: string | null, hint?: string | null) => {
     const value = form[spec.key as keyof T] as number | "";
     const [min, max] = ranges[spec.key as keyof T];
     const error = value === "" ? null : rangeError(value, [min, max]);
@@ -253,6 +288,9 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
         {note && !error && (
           <div style={{ textAlign: "right", fontSize: 11, color: "#b06000", marginTop: 2, lineHeight: 1.4 }}>{note}</div>
         )}
+        {hint && !error && !note && (
+          <div style={{ textAlign: "right", fontSize: 11, color: "#5f6368", marginTop: 2 }}>{hint}</div>
+        )}
         {spec.flat && value !== "" && !error && (
           <div style={{ textAlign: "right", fontSize: 11, color: "#9aa0a6", marginTop: 2 }}>둘레 환산 {Math.round(Number(value) * 2 * 10) / 10}cm</div>
         )}
@@ -269,11 +307,11 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   );
 
   return (
-    <div style={{ padding: 20, backgroundColor: "#f8f9fa", minHeight: "100vh", boxSizing: "border-box" }}>
+    <div style={{ padding: phone ? 10 : 20, backgroundColor: "#f8f9fa", minHeight: "100vh", boxSizing: "border-box" }}>
 
       {/* ── 상단 안내 바: 무료 사용 + 로그인 시 암호화 저장 안내 ── */}
-      <div style={{ ...panel, padding: "12px 20px", marginBottom: 20, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-        <div style={{ flex: 1, minWidth: 260, fontSize: 13.5, color: "#3c4043", lineHeight: 1.6 }}>
+      <div style={{ ...panel, padding: phone ? "12px 14px" : "12px 20px", marginBottom: phone ? 10 : 20, display: "flex", alignItems: "center", gap: phone ? 10 : 16, flexWrap: "wrap" }}>
+        <div style={{ flex: 1, minWidth: phone ? 0 : 260, fontSize: 13.5, color: "#3c4043", lineHeight: 1.6 }}>
           {userId === null ? (
             <>
               로그인 없이 <b>무료로</b> 바로 사용할 수 있어요.{" "}
@@ -297,10 +335,10 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
         )}
       </div>
 
-      <div style={{ display: "flex", gap: 24 }}>
+      <div style={{ display: "flex", gap: phone ? 10 : 24, flexDirection: phone ? "column" : "row", flexWrap: tablet ? "wrap" : "nowrap" }}>
 
       {/* ── 입력 패널 ── */}
-      <div style={{ ...panel, width: 320, flex: "none" }}>
+      <div style={{ ...panel, ...(phone ? { padding: "8px 14px 16px" } : { width: 320, flex: "none" }) }}>
         <SectionTitle onClick={() => setBodyExpanded((v) => !v)} right={bodyExpanded ? "▲" : "▼"}>
           신체 치수 <span style={{ fontSize: 11, fontWeight: 400, color: "#d93025" }}>(필수)</span>
         </SectionTitle>
@@ -347,7 +385,9 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
               <ToggleBtn label="바지" active={bottomType === "pants"} onClick={() => setBottomType("pants")} />
               <ToggleBtn label="치마" active={bottomType === "skirt"} onClick={() => setBottomType("skirt")} />
             </div>
-            {bottomType === "pants" && <>{colorRow("색상", "pants")}{PANTS_FIELDS.map((f) => fieldRow(f, pants, PANTS_RANGES, onField(setPants)))}</>}
+            {bottomType === "pants" && <>{colorRow("색상", "pants")}{PANTS_FIELDS.map((f) => f.key === "pantsTotal"
+              ? fieldRow(f, pantsForm, PANTS_FORM_RANGES, onPantsField, false, inseamNote, inseamHint)
+              : fieldRow(f, pantsForm, PANTS_FORM_RANGES, onPantsField))}</>}
             {bottomType === "skirt" && <>{colorRow("색상", "skirt")}{SKIRT_FIELDS.map((f) => fieldRow(f, skirt, SKIRT_RANGES, onField(setSkirt)))}</>}
           </>
         )}
@@ -369,12 +409,14 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
       </div>
 
       {/* ── 핏 다이어그램 ── */}
-      <div style={{ ...panel, flex: 1, minWidth: 420, height: 860, padding: "16px 20px", boxSizing: "border-box" }}>
+      <div style={{ ...panel, boxSizing: "border-box", ...(phone
+        ? { height: 600, padding: "12px 8px" }
+        : { flex: 1, minWidth: 420, height: 860, padding: "16px 20px" }) }}>
         <FitFigure body={bodyValue} outfit={outfit} colors={colors} items={items} focus={focus} onFocus={setFocus} />
       </div>
 
       {/* ── 핏 가이드 ── */}
-      <div style={{ ...panel, width: 280, flex: "none", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ ...panel, ...(phone ? { padding: 14 } : tablet ? { flex: "1 1 100%" } : { width: 280, flex: "none" }), display: "flex", flexDirection: "column", gap: 10 }}>
         <button onClick={openWishlist} style={{
           width: "100%", padding: "9px 0", fontSize: 13, fontWeight: 700, backgroundColor: "#e8f0fe", color: "#1967d2",
           border: "1px solid #d2e3fc", borderRadius: 8, cursor: "pointer",
@@ -385,7 +427,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
         <div>
           <h3 style={{ margin: "0 0 4px", fontSize: 15, color: "#202124" }}>핏 가이드</h3>
           <p style={{ margin: 0, fontSize: 12, color: "#9aa0a6", lineHeight: 1.5 }}>
-            치수를 바꾸면 자동으로 다시 계산됩니다. 항목에 마우스를 올리면 그림에서 위치를 보여줍니다.
+            치수를 바꾸면 자동으로 다시 계산됩니다. 항목에 {canHover ? "마우스를 올리면" : "누르면"} 그림에서 위치를 보여줍니다.
           </p>
         </div>
 
@@ -402,7 +444,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
               })}
             </div>
 
-            {issues.map((it) => <FitCard key={it.id} item={it} active={focus === it.id} onHover={setFocus} />)}
+            {issues.map((it) => <FitCard key={it.id} item={it} active={focus === it.id} onHover={setFocus} canHover={canHover} />)}
             {issues.length === 0 && (
               <div style={{ fontSize: 13, color: "#188038", background: "#e6f4ea", borderRadius: 10, padding: "10px 12px" }}>모든 항목이 적정합니다 👍</div>
             )}
@@ -412,7 +454,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
                 <button onClick={() => setShowOk((v) => !v)} style={{ background: "none", border: "none", padding: "4px 0", textAlign: "left", fontSize: 12.5, color: "#5f6368", cursor: "pointer", fontWeight: 600 }}>
                   {showOk ? "▾" : "▸"} 적정 항목 {oks.length}개 {showOk ? "접기" : "보기"}
                 </button>
-                {showOk && oks.map((it) => <FitCard key={it.id} item={it} active={focus === it.id} onHover={setFocus} compact />)}
+                {showOk && oks.map((it) => <FitCard key={it.id} item={it} active={focus === it.id} onHover={setFocus} canHover={canHover} compact />)}
               </>
             )}
           </>
@@ -453,10 +495,12 @@ function ToggleBtn({ label, active, onClick, disabled, title }: { label: string;
   );
 }
 
-function FitCard({ item, active, onHover, compact }: { item: FitItem; active: boolean; onHover: (id: PartId | null) => void; compact?: boolean }) {
+function FitCard({ item, active, onHover, canHover, compact }: { item: FitItem; active: boolean; onHover: (id: PartId | null) => void; canHover: boolean; compact?: boolean }) {
   const c = LEVEL_COLOR[item.level];
+  // 마우스: 올려 두는 동안 표시 / 터치: 누를 때마다 켜고 끔
   return (
-    <div onMouseEnter={() => onHover(item.id)} onMouseLeave={() => onHover(null)} style={{
+    <div onMouseEnter={canHover ? () => onHover(item.id) : undefined} onMouseLeave={canHover ? () => onHover(null) : undefined}
+         onClick={canHover ? undefined : () => onHover(active ? null : item.id)} style={{
       borderRadius: 10, border: `1px solid ${active ? c : "#e8eaed"}`, borderLeft: `4px solid ${c}`,
       background: active ? `${c}0d` : "#fff", padding: compact ? "7px 10px" : "10px 12px", cursor: "default", transition: "all .12s",
     }}>

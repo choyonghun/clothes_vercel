@@ -4,6 +4,7 @@ import { Body, Dress, FitItem, Level, Pants, PartId, Skirt, Top } from "../fit/t
 import { frontBody, sideBody } from "./bodyShapes";
 import { GarmentShape, dressShape, pantsShape, skirtShape, topShape } from "./garmentShapes";
 import { Pt } from "./path";
+import { CAN_HOVER, PHONE, useMedia } from "../useMedia";
 
 // 정면·측면 2뷰 핏 다이어그램. 보기 모드 2가지:
 // - 옷공간 확인(space): 몸(살색 실루엣) 위에 반투명 옷 + 외곽선을 겹쳐 "간격"을 보여줌. 몸 윤곽선은 옷 위에도 그려서
@@ -35,6 +36,8 @@ interface Layer { key: string; color: string; shape: GarmentShape }
 
 export default function FitFigure({ body, outfit, colors, items, focus, onFocus }: FitFigureProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const phone = useMedia(PHONE);
+  const canHover = useMedia(CAN_HOVER, true);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
   const [mode, setMode] = useState<ViewMode>("space");
@@ -80,7 +83,8 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
     const el = wrapRef.current.querySelector(`[data-hot="${focus}"]`);
     if (!el) { setTip(null); return; }
     const r = el.getBoundingClientRect(), w = wrapRef.current.getBoundingClientRect();
-    setTip({ x: r.left + r.width / 2 - w.left, y: r.top - w.top });
+    const x = r.left + r.width / 2 - w.left;
+    setTip({ x: w.width > 260 ? Math.min(Math.max(x, 124), w.width - 124) : w.width / 2, y: r.top - w.top });
   }, [focus, scene, mode]);
 
   const focusItem = focus ? itemById.get(focus) : undefined;
@@ -159,8 +163,9 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
     const label = item.diffLabel || "";
     const bw = label.length * 1.9 + 2.6, dir = x < 0 ? -1 : 1, bx = x + dir * 3.2;
     return (
-      <g key={id} data-hot={view === "front" ? id : undefined} style={{ cursor: "pointer" }}
-         onMouseEnter={() => onFocus(id)} onMouseLeave={() => onFocus(null)}>
+      <g key={id} data-hot={view === "front" ? id : undefined} data-spot="" style={{ cursor: "pointer" }}
+         onMouseEnter={canHover ? () => onFocus(id) : undefined} onMouseLeave={canHover ? () => onFocus(null) : undefined}
+         onClick={canHover ? undefined : () => onFocus(active ? null : id)}>
         <circle cx={x} cy={y} r={5} fill="transparent" />
         {active && <circle className="fit-hot-ring" cx={x} cy={y} r={3.6} fill="none" stroke={c} strokeWidth={0.6} />}
         <circle cx={x} cy={y} r={active ? 2 : 1.6} fill={c} stroke="#fff" strokeWidth={0.5} />
@@ -183,7 +188,9 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
   const rulerTop = Math.ceil(g.H / 10) * 10;
 
   return (
-    <div ref={wrapRef} style={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}>
+    <div ref={wrapRef} style={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}
+         // 터치 기기: 점이 아닌 곳을 누르면 설명을 닫음
+         onClick={canHover ? undefined : (e) => { if (!(e.target as Element).closest("[data-spot]")) onFocus(null); }}>
       {is3d ? (
         <div style={{ flex: 1, minHeight: 360, display: "flex" }}>
           <Suspense fallback={<div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "#80868b" }}>3D 화면을 불러오는 중…</div>}>
@@ -273,7 +280,7 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
           const on = mode === m.id;
           return (
             <button key={m.id} type="button" aria-pressed={on} title={m.desc} onClick={() => setMode(m.id)} style={{
-              minWidth: 136, padding: "7px 14px", borderRadius: 8, cursor: "pointer", transition: "all 0.15s",
+              ...(phone ? { flex: "1 1 0", minWidth: 0, padding: "6px 4px" } : { minWidth: 136, padding: "7px 14px" }), borderRadius: 8, cursor: "pointer", transition: "all 0.15s",
               border: `1px solid ${on ? "#202124" : "#dadce0"}`, background: on ? "#202124" : "#fff", color: on ? "#fff" : "#3c4043",
               fontSize: 13, fontWeight: 700, lineHeight: 1.3,
             }}>
@@ -320,7 +327,7 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
 const VIEW_MODES: { id: ViewMode; label: string; desc: string }[] = [
   { id: "wear", label: "옷핏 확인", desc: "입었을 때 어떤 핏인지" },
   { id: "space", label: "옷공간 확인", desc: "몸과 옷 사이 여유·조임" },
-  { id: "3d", label: "3D로 확인", desc: "마우스로 돌려 보며 전체 핏" },
+  { id: "3d", label: "3D로 확인", desc: "돌려 보며 전체 핏 확인" },
 ];
 
 const caption: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "#80868b", textAlign: "center", marginBottom: 4 };

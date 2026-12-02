@@ -108,6 +108,9 @@ export const DRESS_RANGES: Record<keyof Dress, Range> = {
 };
 
 /** 범위를 벗어나면 안내 문구, 정상이면 null */
+/** 바지 총장(허리밴드 위~밑단) 입력 범위. 저장·판정은 안쪽 기장(= 총장 − 밑위)으로 함 */
+export const PANTS_TOTAL_RANGE: Range = [20, 260];
+
 export function rangeError(v: number, [min, max]: Range): string | null {
   return v < min || v > max ? `${min}~${max}cm 사이로 입력해 주세요` : null;
 }

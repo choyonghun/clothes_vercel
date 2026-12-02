@@ -25,3 +25,8 @@ code {
 @media (prefers-reduced-motion: reduce) {
   .fit-hot-ring { animation: none; }
 }
+
+/* 휴대폰: 입력 칸 글자가 16px보다 작으면 아이폰이 칸을 누를 때마다 화면을 확대하므로 16px로 맞춤 */
+@media (max-width: 760px) {
+  input, textarea, select { font-size: 16px !important; }
+}
