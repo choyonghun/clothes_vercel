@@ -25,7 +25,7 @@ export const bySeverity = (a: FitItem, b: FitItem) => SEVERITY[a.level] - SEVERI
 type Add = (id: PartId, category: string, level: Level, message: string, diff?: number, diffLabel?: string) => void;
 
 function shoulderFit(add: Add, id: PartId, g: BodyGeometry, shoulder: number) {
-  // 그림과 같은 몸 어깨 폭(g.sw: 키에 비해 지나친 값은 보정됨)과 비교해야 판정과 그림이 어긋나지 않음
+  // 그림과 같은 몸 어깨 폭(g.sw: 입력값 그대로. 몸 구조상 그릴 수 없는 조합만 조정되고 입력 칸에 안내됨)과 비교
   const d = shoulder - g.sw;
   const [level, msg]: [Level, string] =
       d < -3  ? ["danger",  "어깨가 매우 꽉 낍니다. 어깨솔기가 어깨끝보다 안쪽에 걸립니다"]

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import axios from "axios";
 import LoginPage from "./LoginPage";
 import { analyzeOutfit, bySeverity } from "./fit/analyze";
+import { bodyGeometry, drawnBody } from "./fit/geometry";
 import {
   BODY_PRESETS, BODY_RANGES, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
   DRESS_RANGES, Dress, FitItem, Level, PANTS_RANGES, Pants, PartId, Range, SKIRT_RANGES, Skirt, TOP_RANGES, Top,
@@ -214,8 +215,17 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
     }
   };
 
+  // 입력값을 몸 구조상 그대로 그릴 수 없는 조합(예: 다리가 키에 비해 너무 길어 몸통을 침범)이면 실제 반영값을 알려줌
+  const drawn = useMemo(() => drawnBody(bodyGeometry(bodyValue)), [bodyValue]);
+  const bodyNote = (key: string): string | null => {
+    const k = key as keyof typeof drawn;
+    if (!(k in drawn) || body[k] !== bodyValue[k]) return null;   // 입력 중이거나 범위 밖이면 다른 안내가 우선
+    const v = Math.round(drawn[k] * 10) / 10;
+    return Math.abs(v - bodyValue[k]) >= 0.1 ? `키 ${Math.round(drawn.height)}cm 몸에서는 그림·판정에 ${v}cm로 반영됩니다` : null;
+  };
+
   // ── 화면 조각 ──
-  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, ranges: Record<keyof T, Range>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false) => {
+  const fieldRow = <T,>(spec: FieldSpec, form: Form<T>, ranges: Record<keyof T, Range>, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void, required = false, note?: string | null) => {
     const value = form[spec.key as keyof T] as number | "";
     const [min, max] = ranges[spec.key as keyof T];
     const error = value === "" ? null : rangeError(value, [min, max]);
@@ -239,6 +249,9 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
           <div role="alert" style={{ textAlign: "right", fontSize: 11, color: "#d93025", marginTop: 2, lineHeight: 1.4 }}>
             {error}<br /><span style={{ color: "#9aa0a6" }}>그림에는 이전 값을 사용합니다</span>
           </div>
+        )}
+        {note && !error && (
+          <div style={{ textAlign: "right", fontSize: 11, color: "#b06000", marginTop: 2, lineHeight: 1.4 }}>{note}</div>
         )}
         {spec.flat && value !== "" && !error && (
           <div style={{ textAlign: "right", fontSize: 11, color: "#9aa0a6", marginTop: 2 }}>둘레 환산 {Math.round(Number(value) * 2 * 10) / 10}cm</div>
@@ -307,7 +320,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
                 측정 기준이 둘레로 바뀌었습니다. 이전에 저장한 치수에 없는 항목은 기본값으로 채웠으니 확인 후 다시 저장해 주세요.
               </div>
             )}
-            {BODY_FIELDS.map((f) => fieldRow(f, body, BODY_RANGES, onField(setBody, () => setActivePreset(null)), true))}
+            {BODY_FIELDS.map((f) => fieldRow(f, body, BODY_RANGES, onField(setBody, () => setActivePreset(null)), true, bodyNote(f.key)))}
           </>
         )}
 

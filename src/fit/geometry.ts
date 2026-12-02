@@ -1,4 +1,4 @@
-import { Body, DEFAULT_BODY, withDefaults } from "./types";
+import { BODY_RANGES, Body, DEFAULT_BODY, withDefaults } from "./types";
 
 // ─── 입력 치수 → 신체 형상 ────────────────────────────────────
 // 모든 좌표는 cm, y는 바닥(0)에서 위로. 화면 그림과 핏 판정이 같은 값을 쓰도록 여기서 한 번만 계산함
@@ -47,7 +47,10 @@ export type BodyGeometry = ReturnType<typeof bodyGeometry>;
 
 export function bodyGeometry(input?: Partial<Body> | null) {
   const b = withDefaults(input, DEFAULT_BODY);
-  const H = clamp(b.height, 60, 230);
+  // 입력 칸이 허용하는 범위(BODY_RANGES) 안의 값은 그대로 씀. 몸 구조상 그대로 그릴 수 없는 값(다리가 몸통을 침범,
+  // 손끝이 바닥 아래 등)만 아래에서 조정하고, 조정되면 입력 칸에 "그림·판정에 ○cm로 반영" 안내가 뜸 (drawnBody)
+  const R = BODY_RANGES;
+  const H = clamp(b.height, R.height[0], R.height[1]);
 
   // ── 세로 기준점 ──
   // 성인은 7.5두신, 어린이일수록 머리가 커짐 (128cm ≈ 6두신, 100cm ≈ 5두신)
@@ -69,7 +72,8 @@ export function bodyGeometry(input?: Partial<Body> | null) {
   const ankleY = H * 0.04;
 
   // ── 굵기: 둘레 → 정면 폭 / 측면 두께 ──
-  const sw = clamp(b.shoulderWidth, H * 0.15, H * 0.36);
+  // 목보다는 넓어야 어깨선을 그릴 수 있음 (아주 큰 키 + 아주 좁은 어깨 같은 경우만 해당)
+  const sw = clamp(b.shoulderWidth, Math.max(R.shoulderWidth[0], neckHalf * 2 + 4), R.shoulderWidth[1]);
   const chestCirc = clamp(b.chestCirc, 40, 200);
   const waistCirc = clamp(b.waistCirc, 35, 200);
   const hipCirc = clamp(b.hipCirc, 40, 200);
@@ -90,8 +94,9 @@ export function bodyGeometry(input?: Partial<Body> | null) {
   const rU = (chestCirc * 0.32) / (2 * Math.PI);   // 위팔 반지름
 
   // ── 팔 ──
-  const armLen = clamp(b.armLength, H * 0.2, H * 0.5);
   const handLen = H * 0.105;
+  // 손끝이 바닥 아래로 내려가지 않는 데까지 (키 175cm면 약 118cm)
+  const armLen = clamp(b.armLength, R.armLength[0], Math.min(R.armLength[1], shoulderY - 0.85 * rU - handLen - 1));
 
   // ── 다리 중심선 (가랑이에서 발목으로 살짝 벌어짐) ──
   const legCx0 = Math.max(hipHalf * 0.5, thighHalf * 0.85);
@@ -182,4 +187,9 @@ export function bodyGeometry(input?: Partial<Body> | null) {
     chestD, waistD, hipD, thighD, rU, armLen, handLen, legCx, legCx0,
     frontOuter, frontInner, sideFront, sideBack, circAt, trapezius, shoulderLineY,
   };
+}
+
+/** 그림·판정에 실제로 쓰이는 신체 길이. 입력값과 다르면(몸 구조상 그대로 그릴 수 없는 조합) 입력 칸에 안내를 띄우는 데 씀 */
+export function drawnBody(g: BodyGeometry): Pick<Body, "height" | "shoulderWidth" | "armLength" | "legLength"> {
+  return { height: g.H, shoulderWidth: g.sw, armLength: g.armLen, legLength: g.crotch };
 }
