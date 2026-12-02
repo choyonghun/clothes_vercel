@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { bodyGeometry } from "../fit/geometry";
 import { Body, Dress, FitItem, Level, Pants, PartId, Skirt, Top } from "../fit/types";
 import { frontBody, sideBody } from "./bodyShapes";
@@ -9,7 +9,11 @@ import { Pt } from "./path";
 // - 옷공간 확인(space): 몸(살색 실루엣) 위에 반투명 옷 + 외곽선을 겹쳐 "간격"을 보여줌. 몸 윤곽선은 옷 위에도 그려서
 //   옷 선과 몸 선 사이 거리가 곧 여유(바깥) 또는 조임(안쪽)으로 읽히게 함
 // - 옷핏 확인(wear): 옷을 불투명하게 칠해 실제로 입었을 때 어떤 실루엣(핏)이 되는지 보여줌
-export type ViewMode = "wear" | "space";
+// - 3D로 확인(3d): 같은 치수로 만든 입체를 마우스로 돌려 보며 전체 핏 확인 (Fit3D.tsx)
+export type ViewMode = "wear" | "space" | "3d";
+
+// 3D 화면(three.js)은 용량이 커서 "3D로 확인"을 누를 때만 내려받음 → 첫 화면 로딩 속도는 그대로
+const Fit3D = lazy(() => import("./Fit3D"));
 
 export const LEVEL_COLOR: Record<Level, string> = {
   danger: "#d93025", warning: "#e37400", info: "#1a73e8", ok: "#188038",
@@ -49,6 +53,8 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
   }, [body, outfit, colors]);
 
   const { g, fb, sb, layers } = scene;
+  const is3d = mode === "3d";
+  const solids = useMemo(() => layers.map((l) => ({ key: l.key, color: l.color, solid: l.shape.solid })), [layers]);
   const top = Math.max(200, g.H + 14), bottom = -8;
   // 어깨가 아주 넓은 상의처럼 옷이 몸보다 넓으면 그 폭까지 담음 (옆의 측면 그림을 침범하지 않도록)
   const fW = Math.max(44, fb.maxX + 8, ...layers.map((l) => (l.shape.front.maxX ?? 0) + 6));
@@ -178,6 +184,13 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
 
   return (
     <div ref={wrapRef} style={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}>
+      {is3d ? (
+        <div style={{ flex: 1, minHeight: 360, display: "flex" }}>
+          <Suspense fallback={<div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "#80868b" }}>3D 화면을 불러오는 중…</div>}>
+            <Fit3D g={g} arm={fb.arm} sArm={sb.arm} layers={solids} />
+          </Suspense>
+        </div>
+      ) : (
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 8 }}>
         {/* ── 정면 ── */}
         <div style={{ flex: `${front.x1 - front.x0} 1 0`, minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -252,14 +265,15 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
           </svg>
         </div>
       </div>
+      )}
 
       {/* 보기 모드 전환 (마네킹 바로 아래) */}
-      <div role="group" aria-label="보기 모드" style={{ display: "flex", gap: 8, justifyContent: "center", paddingTop: 12 }}>
+      <div role="group" aria-label="보기 모드" style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingTop: 12 }}>
         {VIEW_MODES.map((m) => {
           const on = mode === m.id;
           return (
             <button key={m.id} type="button" aria-pressed={on} title={m.desc} onClick={() => setMode(m.id)} style={{
-              minWidth: 150, padding: "7px 14px", borderRadius: 8, cursor: "pointer", transition: "all 0.15s",
+              minWidth: 136, padding: "7px 14px", borderRadius: 8, cursor: "pointer", transition: "all 0.15s",
               border: `1px solid ${on ? "#202124" : "#dadce0"}`, background: on ? "#202124" : "#fff", color: on ? "#fff" : "#3c4043",
               fontSize: 13, fontWeight: 700, lineHeight: 1.3,
             }}>
@@ -273,10 +287,15 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
       {/* 범례 */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", justifyContent: "center", fontSize: 11.5, color: "#5f6368", padding: "10px 0 2px" }}>
         <span><Swatch fill={SKIN} stroke={SKIN_LINE} /> 몸</span>
-        {wear
+        {is3d ? (
+          <>
+            <span><Swatch fill="#9aa0a6" stroke="#5f6368" /> 옷</span>
+            <span><Swatch fill="#d93025" stroke="#a50e0e" /> 빨간 부분 = 옷이 몸보다 작아 끼는 곳</span>
+          </>
+        ) : wear
           ? <span><Swatch fill="#9aa0a6" stroke="#5f6368" /> 옷 (입었을 때 실루엣)</span>
           : <span><Swatch fill="transparent" stroke="#5f6368" thick /> 옷 외곽선 (몸 선과의 간격 = 여유)</span>}
-        {(["danger", "warning", "info", "ok"] as Level[]).map((l) => (
+        {!is3d && (["danger", "warning", "info", "ok"] as Level[]).map((l) => (
           <span key={l}><Dot c={LEVEL_COLOR[l]} /> {{ danger: "맞지 않음", warning: "주의", info: "참고", ok: "적정" }[l]}</span>
         ))}
       </div>
@@ -301,6 +320,7 @@ export default function FitFigure({ body, outfit, colors, items, focus, onFocus 
 const VIEW_MODES: { id: ViewMode; label: string; desc: string }[] = [
   { id: "wear", label: "옷핏 확인", desc: "입었을 때 어떤 핏인지" },
   { id: "space", label: "옷공간 확인", desc: "몸과 옷 사이 여유·조임" },
+  { id: "3d", label: "3D로 확인", desc: "마우스로 돌려 보며 전체 핏" },
 ];
 
 const caption: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "#80868b", textAlign: "center", marginBottom: 4 };

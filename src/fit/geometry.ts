@@ -180,12 +180,20 @@ export function bodyGeometry(input?: Partial<Body> | null) {
     [neckHalf + (sw / 2 - neckHalf) * u, shoulderY + slope * Math.pow(1 - u, 1.35)];
   /** x 위치의 어깨선 높이 */
   const shoulderLineY = (x: number) => trapezius(clamp((x - neckHalf) / (sw / 2 - neckHalf), 0, 1))[1];
+  /** 높이 y의 어깨선 x (shoulderLineY의 역함수, 3D 단면용). 어깨끝보다 낮으면 어깨끝 x, 옆목점보다 높으면 목 x */
+  const shoulderLineX = (y: number) => {
+    let lo = neckHalf, hi = sw / 2;
+    if (y <= shoulderY) return hi;
+    if (y >= neckBaseY) return lo;
+    for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (shoulderLineY(m) > y) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
 
   return {
     b, H, head, heads, chinY, shoulderY, slope, neckBaseY, neckHalf, crotch, armpitY, chestY, waistY, hipY, kneeY, ankleY,
     sw, chestCirc, waistCirc, hipCirc, thighCirc, chestHalf, waistHalf, hipHalf, thighHalf, kneeHalf, calfHalf, ankleHalf,
     chestD, waistD, hipD, thighD, rU, armLen, handLen, legCx, legCx0,
-    frontOuter, frontInner, sideFront, sideBack, circAt, trapezius, shoulderLineY,
+    frontOuter, frontInner, sideFront, sideBack, circAt, trapezius, shoulderLineY, shoulderLineX,
   };
 }
 

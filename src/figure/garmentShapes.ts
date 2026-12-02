@@ -24,6 +24,32 @@ export interface GarmentView {
 export interface GarmentShape {
   front: GarmentView;
   side: GarmentView & { sleeves: string[] };
+  /** 3D 보기용 입체 정보 (2D 정면·측면 외곽선과 같은 함수) */
+  solid: Solid;
+}
+
+type Fn = (v: number) => number;
+/**
+ * 3D 보기용 입체. 높이 y마다 "정면 반폭 × 앞뒤 두께" 타원 단면을 쌓아 만듦.
+ * 정면 반폭은 2D 정면 외곽선, 앞(+)/뒤(−) 두께는 2D 측면 외곽선과 같은 함수라 2D와 3D의 핏이 어긋나지 않음
+ */
+export interface Solid {
+  /** 몸통을 감싸는 부분 (상의 몸판, 치마, 바지 엉덩이) */
+  trunk?: { y0: number; y1: number; half: Fn; front: Fn; back: Fn };
+  /** 바지 다리 (오른쪽 다리 기준 바깥 x, 안쪽 x. 왼쪽은 대칭) */
+  legs?: { y0: number; y1: number; outer: Fn; inner: Fn; front: Fn; back: Fn };
+  /** 소매: 팔 중심선 길이 s0~s1에서 중심선부터 바깥·안쪽·앞·뒤까지 거리. capR > 0 이면 어깨(삼각근)를 덮는 둥근 소매산 */
+  sleeve?: { s0: number; s1: number; rOut: Fn; rIn: Fn; rFront: Fn; rBack: Fn; capR: number };
+}
+
+/** 꺾은선이 높이 y를 지나는 곳 중 가장 바깥 x (지나지 않으면 −∞) */
+function envX(pts: Pt[], y: number): number {
+  let x = -Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) x = Math.max(x, lerp(a[0], b[0], (y - a[1]) / (b[1] - a[1])));
+  }
+  return x;
 }
 
 /**
@@ -97,6 +123,7 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
   const outer = sVals.map((s) => arm.limb.offset(s, rO(s), 1));
   let S: Pt = [cs2, g.shoulderLineY(cs2) + LIFT];
   let outerEdge: Pt[] = outer;               // 어깨솔기 다음부터 소매 끝(바깥)까지의 외곽선
+  let wingPts: Pt[] = [];                    // 넓은 어깨: 몸 어깨끝 → 어깨솔기 → 팔에 다시 닿는 곳 (3D 몸판에도 씀)
   if (drop) {
     const over = cs2 - sw / 2;               // 몸 어깨끝 밖으로 나간 옷 어깨 (한쪽)
     const SLOPE = 0.18;                      // 어깨선 기울기를 이어받아 바깥으로 살짝 내려감 (약 10°)
@@ -108,24 +135,17 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
       [sw / 2, y0], [sw / 2 + 0.3 * rU + e * 0.5, shoulderY - 0.12 * rU + e * 0.8],
       [sw / 2 + 0.5 * rU + e * 0.9, shoulderY - 0.4 * rU + e * 0.4], ...outer,
     ];
-    const envX = (y: number) => {
-      let x = -Infinity;
-      for (let i = 1; i < body.length; i++) {
-        const [a, b] = [body[i - 1], body[i]];
-        if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) x = Math.max(x, lerp(a[0], b[0], (y - a[1]) / (b[1] - a[1])));
-      }
-      return x;
-    };
     // 천이 팔에 다시 닿는 곳: 많이 넓을수록 팔 아래쪽 (소매보다 길면 소매 끝)
     const sJoin = Math.min(sEnd, sStart + 1.5 * over);
     const J = arm.limb.offset(sJoin, rO(sJoin), 1);
     const hang: Pt[] = J[1] < S[1] - 1
       ? range(S[1] - 1, J[1] + 0.5, 1).map((y) => {
           const t = (S[1] - y) / (S[1] - J[1]);
-          return [Math.max(lerp(S[0], J[0], smoothstep(t)), envX(y)), y] as Pt;
+          return [Math.max(lerp(S[0], J[0], smoothstep(t)), envX(body, y)), y] as Pt;
         })
       : [];
     outerEdge = [...ext, S, ...hang, J, ...outer.filter((_, i) => sVals[i] > sJoin + 0.6)];
+    wingPts = [[sw / 2, y0], ...ext, S, ...hang, J];
   }
   // 소매 안쪽선이 몸판 옆선과 만나는 곳(겨드랑이 아래 봉제선)을 찾음
   const innerAt = (s: number) => arm.limb.offset(s, rI(s), -1);
@@ -172,7 +192,30 @@ function topLike(g: BodyGeometry, arm: ArmModel, sArm: SideArmModel, o: TopLikeO
   ];
   const sSide = clamp(sleeveReach(g, o.shoulder, o.sleeveLength) - 0.85 * rU, 2, reachToFloor(sArm.limb, sArm.rFront(sArm.sWrist) + e));
 
+  // 3D 몸판 정면 반폭: 겨드랑이 아래는 2D 몸판 옆선, 그 위는 어깨솔기(옷 어깨가 끼면 그 안쪽)까지 넓어지고,
+  // 어깨선 위로는 옆목점까지 좁아짐. 넓은 어깨는 2D의 날개 부분(wingPts)까지 포함
+  const yTop = shoulderY + LIFT;
+  const capW = Math.min(cs2, sw / 2) + 0.4;
+  const trunkHalf = (y: number) => {
+    const base = y <= g.armpitY ? gHalf(y)
+      : y <= yTop ? lerp(gHalf(g.armpitY), capW, smoothstep((y - g.armpitY) / (yTop - g.armpitY)))
+      : Math.min(capW, g.shoulderLineX(y - LIFT) + 0.2);
+    return drop ? Math.max(base, envX(wingPts, y)) : base;
+  };
+  const wF = sArm.rFront(sArm.sWrist), wB = sArm.rBack(sArm.sWrist);
+  const solid: Solid = {
+    trunk: { y0: hemY, y1: neckBaseY + LIFT, half: trunkHalf, front: gF, back: gB },
+    sleeve: {
+      s0: sStart, s1: sEnd, rOut: rO, rIn: rI,
+      rFront: (s) => Math.max(sArm.rFront(s), wF) + e,
+      rBack: (s) => Math.max(sArm.rBack(s), wB) + e,
+      // 옷 어깨가 몸보다 좁으면(끼면) 소매산이 없어 몸 어깨가 옷 밖으로 드러남
+      capR: tight ? 0 : rU + e,
+    },
+  };
+
   const shape: GarmentShape = {
+    solid,
     front: {
       fills: [smoothPath(mirrorClose(right)), ...(wide ? [smoothPath(sleeve), smoothPath(mirrorX(sleeve))] : [])],
       details: [],
@@ -302,6 +345,11 @@ export function pantsShape(g: BodyGeometry, p: Pants): GarmentShape {
   ];
 
   return {
+    solid: {
+      // 3D: 엉덩이 부분을 가랑이 조금 아래까지 내려 마네킹 몸통 끝이 다리 사이로 보이지 않게
+      trunk: { y0: crotch - 2.5, y1: bandY, half: hipHalf, front: gF, back: gB },
+      legs: { y0: hemY, y1: crotch, outer: outerX, inner: innerX, front: gF, back: gB },
+    },
     front: {
       fills: [smoothPath(mirrorClose(right))],
       details: [bandLine, fly, ...stack],
@@ -350,6 +398,7 @@ export function skirtShape(g: BodyGeometry, s: Skirt): GarmentShape {
     [gF(hemY), hemY], [gB(hemY), hemY], ...range(hemY + 0.5, topY - 0.5, 1).map((y) => [gB(y), y] as Pt), [gB(topY), topY],
   ];
   return {
+    solid: { trunk: { y0: hemY, y1: topY, half, front: gF, back: gB } },
     front: {
       fills: [smoothPath(mirrorClose(right))],
       details: [smoothPath([[-half(topY - BAND), topY - BAND], [half(topY - BAND), topY - BAND]], false), fold(1), fold(-1)],
