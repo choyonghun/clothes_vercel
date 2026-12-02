@@ -6,7 +6,7 @@ import { bodyGeometry, drawnBody } from "./fit/geometry";
 import {
   BODY_PRESETS, BODY_RANGES, Body, DEFAULT_BODY, DEFAULT_DRESS, DEFAULT_PANTS, DEFAULT_SKIRT, DEFAULT_TOP,
   DRESS_RANGES, Dress, FitItem, Level, PANTS_RANGES, PANTS_TOTAL_RANGE, Pants, PartId, Range, SKIRT_RANGES, Skirt, TOP_RANGES, Top,
-  rangeError, withDefaults,
+  presetForHeight, rangeError, withDefaults,
 } from "./fit/types";
 import FitFigure, { LEVEL_COLOR } from "./figure/FitFigure";
 import { CAN_HOVER, PHONE, TABLET, useMedia } from "./useMedia";
@@ -347,7 +347,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
             <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
               {Object.keys(BODY_PRESETS).map((label) => (
                 <ToggleBtn key={label} label={label} active={activePreset === label}
-                  onClick={() => { setBody(BODY_PRESETS[label]); setActivePreset(label); }} />
+                  onClick={() => { setBody((prev) => presetForHeight(BODY_PRESETS[label], prev.height)); setActivePreset(label); }} />
               ))}
               <ToggleBtn label={MY_PRESET} active={activePreset === MY_PRESET} disabled={!savedBody}
                 title={savedBody ? "서버에 저장한 내 신체 치수 불러오기" : "저장한 치수가 없습니다"}

@@ -85,6 +85,18 @@ export const BODY_PRESETS: Record<string, Body> = {
   통통한: { height: 175, shoulderWidth: 49, armLength: 61, legLength: 78, chestCirc: 110, waistCirc: 100, hipCirc: 108, thighCirc: 64 },
 };
 
+/**
+ * 체형 버튼(마른·평균·통통한)을 눌러도 지금 입력한 키는 유지함.
+ * 팔·다리 길이는 키에 비례하므로 키 비율만큼 늘이거나 줄이고, 어깨·둘레(체형)는 버튼 값을 그대로 씀.
+ * 키 칸이 비어 있거나 범위를 벗어났으면 버튼 값(175cm 기준) 그대로.
+ */
+export function presetForHeight(preset: Body, height: unknown): Body {
+  const [min, max] = BODY_RANGES.height;
+  if (typeof height !== "number" || !Number.isFinite(height) || height < min || height > max) return { ...preset };
+  const k = height / preset.height;
+  return { ...preset, height, armLength: Math.round(preset.armLength * k), legLength: Math.round(preset.legLength * k) };
+}
+
 // ─── 입력 허용 범위 [최소, 최대] (cm) ───────────────────────────
 // 화면(입력 칸 검사, 범위를 벗어난 값은 그림·판정에 쓰지 않음)과 서버(저장 시 검사, server/models.ts)가 같은 값을 씀.
 // 범위 밖 값(예: 어깨 1231cm)을 그대로 그리면 옷 외곽선이 화면 밖·바닥 아래로 튀어 그림이 무너짐
