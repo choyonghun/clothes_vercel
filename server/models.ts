@@ -129,6 +129,17 @@ export function parseUser(input: unknown) {
   return { value, errors };
 }
 
+/**
+ * 새로 정하는 비밀번호(회원가입·비밀번호 변경) 규칙: 8~100자, 영문과 숫자를 모두 포함, 아이디와 같으면 안 됨.
+ * 로그인할 때는 이 규칙을 적용하지 않음 (규칙이 생기기 전에 4자 비밀번호로 가입한 사람도 로그인은 되어야 하므로)
+ */
+export function newPasswordError(password: string, loginId: string): string | null {
+  if (password.length < 8 || password.length > 100) return "비밀번호는 8~100자로 정해 주세요.";
+  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) return "비밀번호에는 영문과 숫자가 모두 들어가야 합니다.";
+  if (password.toLowerCase() === loginId.trim().toLowerCase()) return "아이디와 같은 비밀번호는 쓸 수 없습니다.";
+  return null;
+}
+
 // ── 개발자한테 바라는 목록(댓글) ──────────────────────────
 export const COMMENT_MAX = 1000;
 export interface CommentInput { content: string; parentId: number | null }

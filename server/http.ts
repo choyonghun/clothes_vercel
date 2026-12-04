@@ -12,6 +12,10 @@ export interface ApiRequest {
   query: Record<string, string | string[]>;
   session: Session | null;
   secure: boolean;
+  /** 요청한 곳의 IP (로그인 시도 횟수 제한용) */
+  ip: string;
+  /** Authorization 헤더 (Vercel Cron 요청 확인용) */
+  authorization: string | null;
 }
 
 export interface ApiResult {
@@ -50,7 +54,11 @@ export function route(handlers: Partial<Record<Method, Handler>>) {
     try { rawBody = req.body; } catch { return send(res, { status: 400, text: "잘못된 요청 형식입니다." }); }
     try {
       const session = readSession(req.headers.cookie);
-      const result = await handler({ body: parseBody(rawBody), query: req.query || {}, session, secure });
+      const auth = req.headers.authorization;
+      const result = await handler({
+        body: parseBody(rawBody), query: req.query || {}, session, secure,
+        ip: clientIp(req), authorization: typeof auth === "string" ? auth : null,
+      });
       // 요청이 올 때마다 세션 만료 시간을 연장 (Spring Session처럼 마지막 활동 기준 30분 유지).
       // 핸들러가 직접 쿠키를 지정한 경우(로그인/로그아웃)는 그 값을 그대로 사용
       if (session && !result.cookies) result.cookies = [sessionCookie(session, secure)];
@@ -70,6 +78,13 @@ function parseBody(body: unknown) {
   if (typeof body !== "string") return body ?? null;
   if (body === "") return null;
   try { return JSON.parse(body); } catch { throw new BadJsonError(); }
+}
+
+// Vercel은 실제 접속 IP를 x-forwarded-for 맨 앞에 넣어 줌 (사용자가 보낸 값은 Vercel이 덮어씀)
+function clientIp(req: NodeReq) {
+  const fwd = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
+  return first || req.socket?.remoteAddress || "unknown";
 }
 
 function isSecure(req: NodeReq) {

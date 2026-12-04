@@ -26,10 +26,32 @@ export async function findUserByLoginId(loginId: string): Promise<User | null> {
   return { userId, loginId: r.login_id, password: r.password, username };
 }
 
+/** 회원가입 (개인정보 수집·이용 동의 시각을 함께 기록) */
 export async function saveUser(user: User) {
   const db = await getDb();
   const usernameEnc = user.username === null ? null : encrypt(user.username, userAad(user.loginId));
-  await db.query("INSERT INTO users (login_id, password, username_enc) VALUES ($1, $2, $3)", [user.loginId, user.password, usernameEnc]);
+  await db.query("INSERT INTO users (login_id, password, username_enc, privacy_agreed_at) VALUES ($1, $2, $3, now())",
+    [user.loginId, user.password, usernameEnc]);
+}
+
+/** 비밀번호 변경 (해시된 값을 받음) */
+export async function updatePassword(userId: number, passwordHash: string) {
+  const db = await getDb();
+  await db.query("UPDATE users SET password = $2 WHERE user_id = $1", [userId, passwordHash]);
+}
+
+/**
+ * 회원 탈퇴: 그 사람의 치수·의견·계정을 모두 지움.
+ * 치수 테이블은 users와 외래 키로 묶여 있지 않아 직접 지우고,
+ * 의견(wish_comment)은 users를 지우면 ON DELETE CASCADE로 함께 지워짐 (그 의견에 달린 답글도 함께 지워짐)
+ */
+export async function deleteUserAndData(userId: number) {
+  const db = await getDb();
+  for (const table of ["body_size", "cloth_size", "pants_size"] as const) {
+    await db.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId]);
+  }
+  await db.query("DELETE FROM wish_comment WHERE user_id = $1", [userId]);
+  await db.query("DELETE FROM users WHERE user_id = $1", [userId]);
 }
 
 // ── 개발자한테 바라는 목록(댓글) ─────────────────────────

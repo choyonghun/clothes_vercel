@@ -159,12 +159,12 @@ test("답글 없는 지운 원댓글은 목록에서 사라짐", () => {
 
 test("admin 아이디로는 회원가입 불가 (대소문자만 바꾼 것도)", async () => {
   for (const loginId of ["admin", "Admin", "ADMIN"]) {
-    const r = await call("POST", null, { body: { loginId, password: "pass1234", username: "x" } }, register);
+    const r = await call("POST", null, { body: { loginId, password: "pass1234", username: "x", agreePrivacy: true } }, register);
     assert.equal(r.status, 400);
     assert.equal(r.json, "사용할 수 없는 아이디입니다.");
     // 새 계정이 생기지 않음 (앞 테스트에서 직접 만든 admin 계정은 그대로 남아 있어야 함)
     assert.ok([undefined, "x"].includes((await findUserByLoginId(loginId))?.password));
   }
-  const ok = await call("POST", null, { body: { loginId: "admin2", password: "pass1234", username: "x" } }, register);
+  const ok = await call("POST", null, { body: { loginId: "admin2", password: "pass1234", username: "x", agreePrivacy: true } }, register);
   assert.equal(ok.status, 200); // 비슷하지만 다른 아이디는 가입 가능 (관리자 권한은 없음)
 });

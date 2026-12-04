@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import LoginPage from "./LoginPage";
+import AccountDialog from "./AccountDialog";
 import { analyzeOutfit, bySeverity } from "./fit/analyze";
 import { bodyGeometry, drawnBody } from "./fit/geometry";
 import {
@@ -113,6 +114,7 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
   const [showOk, setShowOk] = useState(false);
   // 로그인 팝업: null이면 닫힘
   const [loginOpen, setLoginOpen] = useState<LoginReason | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
   // 휴대폰이면 세 칸을 위아래로, 태블릿이면 핏 가이드만 아래 줄로
   const phone = useMedia(PHONE);
   const tablet = useMedia(TABLET);
@@ -329,9 +331,14 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
             로그인 / 회원가입
           </button>
         ) : (
-          <button onClick={onLogout} style={{ padding: "7px 14px", fontSize: 12, fontWeight: "bold", backgroundColor: "#fff", color: "#5f6368", border: "1px solid #dadce0", borderRadius: 6, cursor: "pointer" }}>
-            로그아웃
-          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button onClick={() => setAccountOpen(true)} style={{ padding: "7px 14px", fontSize: 12, fontWeight: "bold", backgroundColor: "#fff", color: "#1a73e8", border: "1px solid #d2e3fc", borderRadius: 6, cursor: "pointer" }}>
+              내 계정
+            </button>
+            <button onClick={onLogout} style={{ padding: "7px 14px", fontSize: 12, fontWeight: "bold", backgroundColor: "#fff", color: "#5f6368", border: "1px solid #dadce0", borderRadius: 6, cursor: "pointer" }}>
+              로그아웃
+            </button>
+          </div>
         )}
       </div>
 
@@ -462,7 +469,17 @@ export default function FittingPage({ userId, username, onLogin, onLogout, onOpe
       </div>
       </div>
 
+      <footer style={{ textAlign: "center", fontSize: 12, color: "#9aa0a6", padding: "18px 0 6px", lineHeight: 1.6 }}>
+        <a href="#/privacy" style={{ color: "#5f6368", fontWeight: 600 }}>개인정보 처리방침</a>
+        <span style={{ margin: "0 8px" }}>·</span>
+        핏 판정은 입력한 치수로 계산한 참고용이며, 원단의 신축성·두께는 반영되지 않습니다.
+      </footer>
+
       {loginOpen && <LoginPage onLoginSuccess={handleLoggedIn} onClose={closeLogin} notice={LOGIN_NOTICE[loginOpen]} />}
+      {/* 탈퇴하면 서버가 로그인 쿠키를 지웠으므로 화면도 로그아웃 상태로 (onLogout) */}
+      {accountOpen && userId !== null && (
+        <AccountDialog username={username} onClose={() => setAccountOpen(false)} onDeleted={() => { setAccountOpen(false); onLogout(); }} />
+      )}
     </div>
   );
 }

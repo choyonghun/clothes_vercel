@@ -62,6 +62,15 @@ ALTER TABLE users      ADD COLUMN IF NOT EXISTS username_enc TEXT;
 ALTER TABLE body_size  ADD COLUMN IF NOT EXISTS data_enc TEXT;
 ALTER TABLE cloth_size ADD COLUMN IF NOT EXISTS data_enc TEXT;
 ALTER TABLE pants_size ADD COLUMN IF NOT EXISTS data_enc TEXT;
+-- 회원가입 때 개인정보 수집·이용에 동의한 시각 (동의 기록 보관용. 이 열이 생기기 전 가입자는 NULL)
+ALTER TABLE users      ADD COLUMN IF NOT EXISTS privacy_agreed_at TIMESTAMPTZ;
+-- 로그인 실패 기록 (비밀번호를 계속 바꿔 넣어 보는 공격을 막기 위한 횟수 제한, server/limits.ts).
+-- key는 아이디·IP를 해시한 값이라 원래 아이디·IP는 남지 않음. 하루 지난 기록은 매일 자동 정리 (api/cron/keepalive.ts)
+CREATE TABLE IF NOT EXISTS login_failures (
+    key       VARCHAR(80) NOT NULL,
+    failed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS login_failures_key_idx ON login_failures (key, failed_at);
 `;
 
 let instance: Promise<Db> | null = null;

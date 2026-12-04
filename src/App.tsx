@@ -2,14 +2,17 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import FittingPage from "./FittingPage";
 import WishlistPage from "./WishlistPage";
+import PrivacyPage from "./PrivacyPage";
 
 const IDLE_WARNING_MS = 25 * 60 * 1000; // 25분 무활동 시 경고
 const IDLE_TIMEOUT_MS =  5 * 60 * 1000; // 경고 후 5분 내 미응답 시 로그아웃
 
 // 페이지 전환은 주소의 # 뒤로 구분 (#/wishlist). 라우터 없이도 새로고침·뒤로가기가 동작하고,
 // Vercel에 경로별 재작성(rewrite) 설정을 추가할 필요가 없음
-type Page = "fitting" | "wishlist";
-const pageFromHash = (): Page => (window.location.hash === "#/wishlist" ? "wishlist" : "fitting");
+type Page = "fitting" | "wishlist" | "privacy";
+const HASH: Record<Page, string> = { fitting: "", wishlist: "/wishlist", privacy: "/privacy" };
+const pageFromHash = (): Page =>
+  window.location.hash === "#/wishlist" ? "wishlist" : window.location.hash === "#/privacy" ? "privacy" : "fitting";
 function usePage(): [Page, (p: Page) => void] {
   const [page, setPage] = useState<Page>(pageFromHash);
   useEffect(() => {
@@ -18,7 +21,7 @@ function usePage(): [Page, (p: Page) => void] {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const go = useCallback((p: Page) => {
-    window.location.hash = p === "wishlist" ? "/wishlist" : "";
+    window.location.hash = HASH[p];
     window.scrollTo(0, 0);
   }, []);
   return [page, go];
@@ -146,7 +149,9 @@ export default function App() {
   return (
     <>
       {/* 로그인 없이도 핏 화면은 바로 사용 가능. 로그인은 화면 위쪽 바 / 저장 버튼 / 위시리스트 버튼에서 팝업으로 */}
-      {isLoggedIn && page === "wishlist" ? (
+      {page === "privacy" ? (
+        <PrivacyPage onBack={() => goTo("fitting")} />
+      ) : isLoggedIn && page === "wishlist" ? (
         <WishlistPage username={username} onBack={() => goTo("fitting")} onLogout={handleLogout} />
       ) : (
         <FittingPage

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
+import { passwordRuleError } from "./AccountDialog";
 
 interface LoginPageProps {
   onLoginSuccess: (userId: number, username: string) => void;
@@ -13,6 +14,8 @@ export default function LoginPage({ onLoginSuccess, onClose, notice }: LoginPage
   const [isRegister, setIsRegister] = useState(false);
   const [form, setForm] = useState({ loginId: "", password: "", username: "" });
   const [busy, setBusy] = useState(false);
+  // 회원가입: 개인정보 수집·이용 동의 (필수, 서버도 확인함)
+  const [agree, setAgree] = useState(false);
 
   // Esc 키로 닫기
   useEffect(() => {
@@ -28,9 +31,13 @@ export default function LoginPage({ onLoginSuccess, onClose, notice }: LoginPage
     try {
       if (isRegister) {
         // --- [회원가입 로직] ---
-        await axios.post("/api/login/register", form);
+        const rule = passwordRuleError(form.password);
+        if (rule) { alert(rule); return; }
+        if (!agree) { alert("개인정보 수집·이용에 동의해야 가입할 수 있습니다."); return; }
+        await axios.post("/api/login/register", { ...form, agreePrivacy: true });
         alert("회원가입이 완료되었습니다! 이제 로그인해주세요.");
         setIsRegister(false);
+        setAgree(false);
         setForm({ loginId: form.loginId, password: "", username: "" });
       } else {
         // --- [로그인 로직] ---
@@ -104,6 +111,18 @@ export default function LoginPage({ onLoginSuccess, onClose, notice }: LoginPage
           style={inputStyle}
           onChange={(e) => setForm({ ...form, password: e.target.value })}
         />
+        {isRegister && (
+          <>
+            <p style={{ fontSize: 11.5, color: "#80868b", margin: "-4px 0 10px 2px" }}>비밀번호: 8자 이상, 영문과 숫자를 모두 포함</p>
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5, color: "#3c4043", margin: "0 0 12px", lineHeight: 1.5, cursor: "pointer" }}>
+              <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>
+                <b>[필수]</b> 개인정보 수집·이용에 동의합니다. (아이디·비밀번호·이름(선택)·저장한 치수, 탈퇴 시 즉시 삭제){" "}
+                <a href="#/privacy" target="_blank" rel="noopener noreferrer" style={{ color: "#1a73e8" }}>처리방침 보기</a>
+              </span>
+            </label>
+          </>
+        )}
 
         <button type="submit" disabled={busy} style={{ ...buttonStyle, opacity: busy ? 0.6 : 1 }}>
           {isRegister ? "가입하기" : "로그인"}
@@ -112,11 +131,15 @@ export default function LoginPage({ onLoginSuccess, onClose, notice }: LoginPage
         <p
           onClick={() => {
             setIsRegister(!isRegister);
+            setAgree(false);
             setForm({ loginId: "", password: "", username: "" }); // 전환 시 폼 초기화
           }}
           style={{ textAlign: "center", margin: "15px 0 0", cursor: "pointer", color: "#5f6368", fontSize: 14 }}
         >
           {isRegister ? "이미 계정이 있으신가요? 로그인" : "계정이 없으신가요? 회원가입"}
+        </p>
+        <p style={{ textAlign: "center", margin: "10px 0 0", fontSize: 12 }}>
+          <a href="#/privacy" target="_blank" rel="noopener noreferrer" style={{ color: "#9aa0a6" }}>개인정보 처리방침</a>
         </p>
       </form>
     </div>

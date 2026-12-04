@@ -10,6 +10,8 @@ import login from "../api/login/index";
 import loginCheck from "../api/login/check";
 import logout from "../api/login/logout";
 import register from "../api/login/register";
+import account from "../api/login/account";
+import keepalive from "../api/cron/keepalive";
 import body from "../api/bodycheck/body";
 import cloth from "../api/bodycheck/cloth";
 import pants from "../api/bodycheck/pants";
@@ -25,6 +27,8 @@ const routes: [RegExp, Fn, string[]][] = [
   [/^\/api\/login\/check$/, loginCheck, []],
   [/^\/api\/login\/logout$/, logout, []],
   [/^\/api\/login\/register$/, register, []],
+  [/^\/api\/login\/account$/, account, []],
+  [/^\/api\/cron\/keepalive$/, keepalive, []],
   [/^\/api\/bodycheck\/body$/, body, []],
   [/^\/api\/bodycheck\/cloth$/, cloth, []],
   [/^\/api\/bodycheck\/pants$/, pants, []],
